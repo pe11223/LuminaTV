@@ -1,5 +1,7 @@
 package com.lumina.tv.ui.screens.home
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,10 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +73,9 @@ fun HomeScreen(
     onOpenSettings: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val exitConfirmFocus = remember { FocusRequester() }
+    var showExitDialog by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var resumeItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
@@ -75,6 +83,17 @@ fun HomeScreen(
     var latestItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var heroItem by remember { mutableStateOf<EmbyItem?>(null) }
     var clockText by remember { mutableStateOf("") }
+
+    BackHandler {
+        showExitDialog = !showExitDialog
+    }
+
+    LaunchedEffect(showExitDialog) {
+        if (showExitDialog) {
+            delay(60)
+            runCatching { exitConfirmFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -316,6 +335,49 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (showExitDialog) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xBB06090F))
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xF5131926))
+                        .padding(horizontal = 34.dp, vertical = 28.dp)
+                ) {
+                    Text(
+                        text = "退出 Lumina TV？",
+                        color = LuminaColors.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "按确认退出应用，按返回继续浏览",
+                        color = LuminaColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LuminaButton(
+                            text = "确认退出",
+                            primary = true,
+                            modifier = Modifier.focusRequester(exitConfirmFocus),
+                            onClick = { (context as? Activity)?.finish() }
+                        )
+                        LuminaButton(
+                            text = "取消",
+                            onClick = { showExitDialog = false }
+                        )
                     }
                 }
             }

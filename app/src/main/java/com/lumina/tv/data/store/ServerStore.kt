@@ -20,6 +20,9 @@ data class PlayerPreferences(
     val useHwDec: Boolean = true,
     val cacheSizeMb: Int = 80,
     val bufferDurationSec: Int = 120,
+    val skipIntroOutroEnabled: Boolean = false,
+    val defaultIntroSec: Int = 90,
+    val defaultOutroSec: Int = 90,
     val subScale: Float = 1.0f,
     val defaultSubLang: String = "chi,zh,chs,sc,zho,cht,tc",
     val defaultAudioLang: String = "jpn,ja,chi,zh"
@@ -46,6 +49,9 @@ class ServerStore(private val context: Context) {
         val USE_HW_DEC = booleanPreferencesKey("use_hw_dec")
         val CACHE_SIZE_MB = intPreferencesKey("cache_size_mb")
         val BUFFER_DURATION_SEC = intPreferencesKey("buffer_duration_sec")
+        val SKIP_INTRO_OUTRO = booleanPreferencesKey("skip_intro_outro")
+        val DEFAULT_INTRO_SEC = intPreferencesKey("default_intro_sec")
+        val DEFAULT_OUTRO_SEC = intPreferencesKey("default_outro_sec")
         val SUB_SCALE = floatPreferencesKey("sub_scale")
         val DEFAULT_SUB_LANG = stringPreferencesKey("default_sub_lang")
         val DEFAULT_AUDIO_LANG = stringPreferencesKey("default_audio_lang")
@@ -84,6 +90,9 @@ class ServerStore(private val context: Context) {
             useHwDec = prefs[Keys.USE_HW_DEC] ?: true,
             cacheSizeMb = prefs[Keys.CACHE_SIZE_MB] ?: 80,
             bufferDurationSec = prefs[Keys.BUFFER_DURATION_SEC] ?: 120,
+            skipIntroOutroEnabled = prefs[Keys.SKIP_INTRO_OUTRO] ?: false,
+            defaultIntroSec = prefs[Keys.DEFAULT_INTRO_SEC] ?: 90,
+            defaultOutroSec = prefs[Keys.DEFAULT_OUTRO_SEC] ?: 90,
             subScale = prefs[Keys.SUB_SCALE] ?: 1.0f,
             defaultSubLang = prefs[Keys.DEFAULT_SUB_LANG] ?: "chi,zh,chs,sc,zho,cht,tc",
             defaultAudioLang = prefs[Keys.DEFAULT_AUDIO_LANG] ?: "jpn,ja,chi,zh"
@@ -142,6 +151,31 @@ class ServerStore(private val context: Context) {
 
     suspend fun updateSubScale(scale: Float) {
         context.dataStore.edit { it[Keys.SUB_SCALE] = scale.coerceIn(0.6f, 1.8f) }
+    }
+
+    suspend fun updateSkipIntroOutroEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SKIP_INTRO_OUTRO] = enabled }
+    }
+
+    suspend fun updateDefaultSkipDurations(introSec: Int, outroSec: Int) {
+        context.dataStore.edit {
+            it[Keys.DEFAULT_INTRO_SEC] = introSec.coerceIn(0, 240)
+            it[Keys.DEFAULT_OUTRO_SEC] = outroSec.coerceIn(0, 240)
+        }
+    }
+
+    suspend fun getSeriesSkipOverride(seriesId: String): Pair<Int?, Int?> {
+        val prefs = context.dataStore.data.first()
+        val intro = prefs[intPreferencesKey("series_intro_$seriesId")]
+        val outro = prefs[intPreferencesKey("series_outro_$seriesId")]
+        return intro to outro
+    }
+
+    suspend fun saveSeriesSkipOverride(seriesId: String, introSec: Int, outroSec: Int) {
+        context.dataStore.edit {
+            it[intPreferencesKey("series_intro_$seriesId")] = introSec.coerceIn(0, 240)
+            it[intPreferencesKey("series_outro_$seriesId")] = outroSec.coerceIn(0, 240)
+        }
     }
 
     suspend fun addRecentSearch(query: String) {

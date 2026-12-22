@@ -35,14 +35,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.runtime.Composable
@@ -85,7 +86,9 @@ import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.emby.formatDuration
+import com.lumina.tv.data.emby.resolveSkipMarkers
 import com.lumina.tv.data.store.PlayerPreferences
+import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.player.ExoPlayerController
 import com.lumina.tv.player.MpvPlayerController
 import com.lumina.tv.player.PlayerEngine
@@ -97,7 +100,8 @@ import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class OsdPanel { NONE, EPISODES, SUBTITLE, AUDIO, SPEED, INFO }
+private enum class OsdPanel { NONE, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, INFO }
+private enum class BottomAction { PLAY, REWIND, FORWARD, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, ENGINE, INFO }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -107,6 +111,7 @@ fun PlayerScreen(
     session: ServerSession,
     prefs: PlayerPreferences,
     embyApi: EmbyApiClient,
+    store: ServerStore,
     rootContainer: FrameLayout,
     videoSurfaceHost: FrameLayout,
     subtitleOverlayHost: FrameLayout,
@@ -116,8 +121,38 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
     val rootFocus = remember { FocusRequester() }
     val playBtnFocus = remember { FocusRequester() }
+    val rewindBtnFocus = remember { FocusRequester() }
+    val forwardBtnFocus = remember { FocusRequester() }
+    val episodesBtnFocus = remember { FocusRequester() }
+    val skipBtnFocus = remember { FocusRequester() }
+    val subBtnFocus = remember { FocusRequester() }
+    val audioBtnFocus = remember { FocusRequester() }
+    val speedBtnFocus = remember { FocusRequester() }
+    val engineBtnFocus = remember { FocusRequester() }
+    val infoBtnFocus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
     val errorFocus = remember { FocusRequester() }
+    var panelOriginAction by remember { mutableStateOf<BottomAction?>(null) }
+
+    fun focusRequesterFor(action: BottomAction): FocusRequester = when (action) {
+        BottomAction.PLAY -> playBtnFocus
+        BottomAction.REWIND -> rewindBtnFocus
+        BottomAction.FORWARD -> forwardBtnFocus
+        BottomAction.EPISODES -> episodesBtnFocus
+        BottomAction.SKIP -> skipBtnFocus
+        BottomAction.SUBTITLE -> subBtnFocus
+        BottomAction.AUDIO -> audioBtnFocus
+        BottomAction.SPEED -> speedBtnFocus
+        BottomAction.ENGINE -> engineBtnFocus
+        BottomAction.INFO -> infoBtnFocus
+    }
+
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    var backExitHintVisible by remember { mutableStateOf(false) }
+
+    var skipEnabled by remember(prefs.skipIntroOutroEnabled) { mutableStateOf(prefs.skipIntroOutroEnabled) }
+    var introSec by remember(prefs.defaultIntroSec) { mutableStateOf(prefs.defaultIntroSec) }
+    var outroSec by remember(prefs.defaultOutroSec) { mutableStateOf(prefs.defaultOutroSec) }
 
     var currentItemId by remember(itemId) { mutableStateOf(itemId) }
     var activeEngine by remember { mutableStateOf(if (prefs.playerEngine == "mpv") "mpv" else "exo") }
@@ -129,6 +164,8 @@ fun PlayerScreen(
     var mediaSourceId by remember { mutableStateOf<String?>(null) }
     var playSessionId by remember(itemId) { mutableStateOf(java.util.UUID.randomUUID().toString().replace("-", "")) }
     var stoppedReported by remember(itemId) { mutableStateOf(false) }
+    var introSkippedForItem by remember(currentItemId) { mutableStateOf(false) }
+    var outroSkippedForItem by remember(currentItemId) { mutableStateOf(false) }
 
     val controller: PlayerEngine = remember(activeEngine) {
         if (activeEngine == "mpv") {
@@ -207,11 +244,27 @@ fun PlayerScreen(
         touchOsd()
     }
 
+    LaunchedEffect(backExitHintVisible) {
+        if (backExitHintVisible) {
+            delay(2500)
+            backExitHintVisible = false
+        }
+    }
+
     BackHandler {
         when {
             activePanel != OsdPanel.NONE -> activePanel = OsdPanel.NONE
             osdVisible -> osdVisible = false
-            else -> exitPlayer()
+            else -> {
+                val now = System.currentTimeMillis()
+                if (backExitHintVisible && now - lastBackPressMs <= 2500L) {
+                    backExitHintVisible = false
+                    exitPlayer()
+                } else {
+                    lastBackPressMs = now
+                    backExitHintVisible = true
+                }
+            }
         }
     }
 
@@ -280,6 +333,9 @@ fun PlayerScreen(
             val detail = embyApi.getItemDetail(session, currentItemId)
             item = detail
             if (detail.type == "Episode" && !detail.seriesId.isNullOrBlank()) {
+                val (seriesIntro, seriesOutro) = store.getSeriesSkipOverride(detail.seriesId)
+                introSec = seriesIntro ?: prefs.defaultIntroSec
+                outroSec = seriesOutro ?: prefs.defaultOutroSec
                 val key = "${detail.seriesId}:${detail.seasonId.orEmpty()}"
                 if (loadedSeriesKey != key) {
                     runCatching {
@@ -370,16 +426,84 @@ fun PlayerScreen(
         }
     }
 
+    val skipMarkers = remember(item?.chapters, playState.durationSec, introSec, outroSec) {
+        resolveSkipMarkers(
+            chapters = item?.chapters.orEmpty(),
+            durationSec = playState.durationSec,
+            fallbackIntroSec = introSec,
+            fallbackOutroSec = outroSec
+        )
+    }
+
+    // Auto-skip intro and outro (advancing to next episode on outro)
+    LaunchedEffect(
+        currentItemId,
+        skipEnabled,
+        playState.isReady,
+        playState.isPlaying,
+        playState.positionSec,
+        skipMarkers,
+        seriesEpisodes
+    ) {
+        if (!skipEnabled || !playState.isReady || !playState.isPlaying || playState.durationSec <= 180.0) {
+            return@LaunchedEffect
+        }
+        val pos = playState.positionSec
+        val introEnd = skipMarkers.introEndSec
+        if (!introSkippedForItem && introEnd != null) {
+            val introStart = skipMarkers.introStartSec ?: 0.0
+            val shouldSkip = if (skipMarkers.fromEmbyMarkers) {
+                pos >= introStart && pos < introEnd - 2.0
+            } else {
+                resumePosSec < 5.0 && pos in 0.5..(introEnd - 2.0)
+            }
+            if (shouldSkip) {
+                introSkippedForItem = true
+                controller.seekAbsolute(introEnd)
+                seekHintText = "已跳过片头 · ${formatDuration(introEnd)}"
+                return@LaunchedEffect
+            }
+        }
+        val creditsStart = skipMarkers.creditsStartSec
+        if (!outroSkippedForItem && creditsStart != null && pos >= creditsStart) {
+            val curIdx = seriesEpisodes.indexOfFirst { it.id == currentItemId }
+            val nextEp = if (curIdx >= 0 && curIdx + 1 < seriesEpisodes.size) seriesEpisodes[curIdx + 1] else null
+            if (nextEp != null) {
+                outroSkippedForItem = true
+                seekHintText = "已跳过片尾 · 下一集 ${nextEp.episodeBadge.orEmpty()}"
+                switchEpisode(nextEp)
+            }
+        }
+    }
+
     LaunchedEffect(osdVisible, activePanel, playState.errorMessage) {
+        if (!osdVisible && activePanel == OsdPanel.NONE && playState.errorMessage == null) {
+            panelOriginAction = null
+            repeat(4) {
+                delay(50)
+                if (runCatching { rootFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            }
+            return@LaunchedEffect
+        }
+        val origin = panelOriginAction
         val target = when {
             playState.errorMessage != null -> errorFocus
             activePanel != OsdPanel.NONE -> panelFocus
-            osdVisible -> playBtnFocus
-            else -> rootFocus
+            origin != null -> focusRequesterFor(origin)
+            else -> playBtnFocus
         }
-        repeat(4) {
-            delay(50)
-            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+        repeat(5) {
+            delay(40)
+            if (runCatching { target.requestFocus() }.isSuccess) {
+                if (activePanel == OsdPanel.NONE && origin != null) {
+                    panelOriginAction = null
+                }
+                return@LaunchedEffect
+            }
+        }
+        if (osdVisible && activePanel == OsdPanel.NONE && target != playBtnFocus) {
+            panelOriginAction = null
+            runCatching { playBtnFocus.requestFocus() }
         }
     }
 
@@ -571,6 +695,30 @@ fun PlayerScreen(
             }
         }
 
+        // Double-back exit confirmation hint pill (fullscreen)
+        AnimatedVisibility(
+            visible = backExitHintVisible,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(300)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 52.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xDD0B0E14))
+                    .padding(horizontal = 22.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = "再按一次返回键退出播放",
+                    color = LuminaColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
         // Translucent Top + Bottom OSD
         AnimatedVisibility(
             visible = osdVisible,
@@ -658,7 +806,7 @@ fun PlayerScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val playLabel = if (playState.isPlaying) "暂停" else "播放"
                         OsdCircleButton(
@@ -674,6 +822,7 @@ fun PlayerScreen(
                             icon = Icons.Rounded.Replay30,
                             contentDescription = "快退 30s",
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(rewindBtnFocus),
                             onFocused = { focusedActionLabel = "快退 30s" },
                             onClick = { controller.seekRelative(-30.0); touchOsd() }
                         )
@@ -681,48 +830,83 @@ fun PlayerScreen(
                             icon = Icons.Rounded.Forward30,
                             contentDescription = "快进 30s",
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(forwardBtnFocus),
                             onFocused = { focusedActionLabel = "快进 30s" },
                             onClick = { controller.seekRelative(30.0); touchOsd() }
                         )
                         if (seriesEpisodes.size > 1) {
                             val epLabel = "选集 (${seriesEpisodes.size})"
                             OsdCircleButton(
-                                icon = Icons.Rounded.PlaylistPlay,
+                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                                 contentDescription = epLabel,
                                 enabled = bottomEnabled,
+                                modifier = Modifier.focusRequester(episodesBtnFocus),
                                 onFocused = { focusedActionLabel = epLabel },
-                                onClick = { activePanel = OsdPanel.EPISODES; touchOsd() }
+                                onClick = {
+                                    panelOriginAction = BottomAction.EPISODES
+                                    activePanel = OsdPanel.EPISODES
+                                    touchOsd()
+                                }
                             )
                         }
+                        val skipLabel = if (skipEnabled) "片头片尾 · 开" else "片头片尾 · 关"
+                        OsdCircleButton(
+                            icon = Icons.Rounded.SkipNext,
+                            contentDescription = skipLabel,
+                            enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(skipBtnFocus),
+                            onFocused = { focusedActionLabel = skipLabel },
+                            onClick = {
+                                panelOriginAction = BottomAction.SKIP
+                                activePanel = OsdPanel.SKIP
+                                touchOsd()
+                            }
+                        )
                         val subLabel = "字幕 (${playState.subtitleTracks.size})"
                         OsdCircleButton(
                             icon = Icons.Rounded.Subtitles,
                             contentDescription = subLabel,
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(subBtnFocus),
                             onFocused = { focusedActionLabel = subLabel },
-                            onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() }
+                            onClick = {
+                                panelOriginAction = BottomAction.SUBTITLE
+                                activePanel = OsdPanel.SUBTITLE
+                                touchOsd()
+                            }
                         )
                         val audioLabel = "音轨 (${playState.audioTracks.size})"
                         OsdCircleButton(
                             icon = Icons.Rounded.Audiotrack,
                             contentDescription = audioLabel,
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(audioBtnFocus),
                             onFocused = { focusedActionLabel = audioLabel },
-                            onClick = { activePanel = OsdPanel.AUDIO; touchOsd() }
+                            onClick = {
+                                panelOriginAction = BottomAction.AUDIO
+                                activePanel = OsdPanel.AUDIO
+                                touchOsd()
+                            }
                         )
                         val speedLabel = "倍速 ${playState.speed}x"
                         OsdCircleButton(
                             icon = Icons.Rounded.Speed,
                             contentDescription = speedLabel,
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(speedBtnFocus),
                             onFocused = { focusedActionLabel = speedLabel },
-                            onClick = { activePanel = OsdPanel.SPEED; touchOsd() }
+                            onClick = {
+                                panelOriginAction = BottomAction.SPEED
+                                activePanel = OsdPanel.SPEED
+                                touchOsd()
+                            }
                         )
                         val engineLabel = "内核: ${playState.engineName}"
                         OsdCircleButton(
                             icon = Icons.Rounded.Memory,
                             contentDescription = engineLabel,
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(engineBtnFocus),
                             onFocused = { focusedActionLabel = engineLabel },
                             onClick = { switchEngine() }
                         )
@@ -730,8 +914,13 @@ fun PlayerScreen(
                             icon = Icons.Rounded.Info,
                             contentDescription = "播放信息",
                             enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(infoBtnFocus),
                             onFocused = { focusedActionLabel = "播放信息" },
-                            onClick = { activePanel = OsdPanel.INFO; touchOsd() }
+                            onClick = {
+                                panelOriginAction = BottomAction.INFO
+                                activePanel = OsdPanel.INFO
+                                touchOsd()
+                            }
                         )
                         Spacer(Modifier.weight(1f))
                         if (focusedActionLabel.isNotBlank()) {
@@ -795,6 +984,87 @@ fun PlayerScreen(
                                     selected = ep.id == currentItemId,
                                     modifier = if (idx == currentIdx) Modifier.focusRequester(panelFocus) else Modifier,
                                     onClick = { switchEpisode(ep) }
+                                )
+                            }
+                        }
+                    }
+                    OsdPanel.SKIP -> {
+                        val sourceLabel = if (skipMarkers.fromEmbyMarkers) "Emby 标记" else "本剧自定义 / 默认"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("跳过片头片尾", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            SpecBadge(sourceLabel, accent = skipMarkers.fromEmbyMarkers)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        LuminaButton(
+                            text = if (skipEnabled) "自动跳过：已开启" else "自动跳过：已关闭",
+                            primary = skipEnabled,
+                            modifier = Modifier.fillMaxWidth().focusRequester(panelFocus),
+                            onClick = {
+                                val next = !skipEnabled
+                                skipEnabled = next
+                                scope.launch { store.updateSkipIntroOutroEnabled(next) }
+                            }
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        fun persistSkip(newIntro: Int, newOutro: Int) {
+                            introSec = newIntro
+                            outroSec = newOutro
+                            val sId = item?.seriesId
+                            scope.launch {
+                                if (!sId.isNullOrBlank()) {
+                                    store.saveSeriesSkipOverride(sId, newIntro, newOutro)
+                                } else {
+                                    store.updateDefaultSkipDurations(newIntro, newOutro)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("片头 ${introSec}s", color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LuminaButton("-15s", compact = true, onClick = { persistSkip((introSec - 15).coerceAtLeast(0), outroSec) })
+                                LuminaButton("+15s", compact = true, onClick = { persistSkip((introSec + 15).coerceAtMost(240), outroSec) })
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("片尾 ${outroSec}s", color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LuminaButton("-15s", compact = true, onClick = { persistSkip(introSec, (outroSec - 15).coerceAtLeast(0)) })
+                                LuminaButton("+15s", compact = true, onClick = { persistSkip(introSec, (outroSec + 15).coerceAtMost(240)) })
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        val curIdx = seriesEpisodes.indexOfFirst { it.id == currentItemId }
+                        val nextEp = if (curIdx >= 0 && curIdx + 1 < seriesEpisodes.size) seriesEpisodes[curIdx + 1] else null
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LuminaButton(
+                                text = "跳过片头",
+                                compact = true,
+                                onClick = {
+                                    val target = skipMarkers.introEndSec ?: (playState.positionSec + 90.0)
+                                    introSkippedForItem = true
+                                    controller.seekAbsolute(target)
+                                    seekHintText = "已跳过片头 · ${formatDuration(target)}"
+                                    activePanel = OsdPanel.NONE
+                                }
+                            )
+                            if (nextEp != null) {
+                                LuminaButton(
+                                    text = "下一集",
+                                    compact = true,
+                                    onClick = { switchEpisode(nextEp) }
                                 )
                             }
                         }

@@ -176,7 +176,7 @@ class EmbyApiClient(
     suspend fun getItemDetail(session: ServerSession, itemId: String): EmbyItem =
         getJson(
             session,
-            "/emby/Users/${session.userId}/Items/$itemId?Fields=Overview,MediaSources,Genres,UserData"
+            "/emby/Users/${session.userId}/Items/$itemId?Fields=Overview,MediaSources,Genres,UserData,Chapters"
         )
 
     suspend fun getSeasons(session: ServerSession, seriesId: String): List<EmbyItem> =

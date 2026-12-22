@@ -1,6 +1,7 @@
 package com.lumina.tv
 
 import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.EmbyChapter
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.EmbyItemsResponse
 import com.lumina.tv.data.emby.PlaybackProgressBody
@@ -9,6 +10,7 @@ import com.lumina.tv.data.emby.PlaybackStopBody
 import com.lumina.tv.data.emby.UserData
 import com.lumina.tv.data.emby.deduplicateResumeItems
 import com.lumina.tv.data.emby.formatDuration
+import com.lumina.tv.data.emby.resolveSkipMarkers
 import com.lumina.tv.data.emby.secondsToTicks
 import com.lumina.tv.data.emby.ticksToSeconds
 import kotlinx.serialization.encodeToString
@@ -152,5 +154,37 @@ class EmbyApiParsingTest {
         assertEquals(2, deduped.size)
         assertEquals("202", deduped[0].id)
         assertEquals("303", deduped[1].id)
+    }
+
+    @Test
+    fun resolvesSkipMarkersFromEmbyMarkersChaptersAndFallback() {
+        val markerChapters = listOf(
+            EmbyChapter(startPositionTicks = secondsToTicks(15.0), markerType = "IntroStart"),
+            EmbyChapter(startPositionTicks = secondsToTicks(105.0), markerType = "IntroEnd"),
+            EmbyChapter(startPositionTicks = secondsToTicks(1340.0), markerType = "CreditsStart")
+        )
+        val fromMarkers = resolveSkipMarkers(markerChapters, durationSec = 1430.0, fallbackIntroSec = 90, fallbackOutroSec = 90)
+        assertTrue(fromMarkers.fromEmbyMarkers)
+        assertEquals(15.0, fromMarkers.introStartSec ?: -1.0, 0.01)
+        assertEquals(105.0, fromMarkers.introEndSec ?: -1.0, 0.01)
+        assertEquals(1340.0, fromMarkers.creditsStartSec ?: -1.0, 0.01)
+
+        val namedChapters = listOf(
+            EmbyChapter(startPositionTicks = secondsToTicks(0.0), name = "Intro"),
+            EmbyChapter(startPositionTicks = secondsToTicks(88.0), name = "Opening"),
+            EmbyChapter(startPositionTicks = secondsToTicks(178.0), name = "Part A"),
+            EmbyChapter(startPositionTicks = secondsToTicks(1335.0), name = "Ending")
+        )
+        val fromNames = resolveSkipMarkers(namedChapters, durationSec = 1430.0, fallbackIntroSec = 90, fallbackOutroSec = 90)
+        assertTrue(fromNames.fromEmbyMarkers)
+        assertEquals(0.0, fromNames.introStartSec ?: -1.0, 0.01)
+        assertEquals(88.0, fromNames.introEndSec ?: -1.0, 0.01)
+        assertEquals(1335.0, fromNames.creditsStartSec ?: -1.0, 0.01)
+
+        val fallback = resolveSkipMarkers(emptyList(), durationSec = 1430.0, fallbackIntroSec = 90, fallbackOutroSec = 90)
+        assertFalse(fallback.fromEmbyMarkers)
+        assertEquals(0.0, fallback.introStartSec ?: -1.0, 0.01)
+        assertEquals(90.0, fallback.introEndSec ?: -1.0, 0.01)
+        assertEquals(1340.0, fallback.creditsStartSec ?: -1.0, 0.01)
     }
 }

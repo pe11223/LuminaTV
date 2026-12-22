@@ -66,7 +66,8 @@ data class EmbyItem(
     @SerialName("ParentBackdropImageTags") val parentBackdropImageTags: List<String> = emptyList(),
     @SerialName("UserData") val userData: UserData? = null,
     @SerialName("MediaSources") val mediaSources: List<MediaSource> = emptyList(),
-    @SerialName("Genres") val genres: List<String> = emptyList()
+    @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("Chapters") val chapters: List<EmbyChapter> = emptyList()
 ) {
     val episodeBadge: String?
         get() {
@@ -246,4 +247,84 @@ fun deduplicateResumeItems(items: List<EmbyItem>): List<EmbyItem> {
         }
     }
     return result
+}
+
+@Serializable
+data class EmbyChapter(
+    @SerialName("StartPositionTicks") val startPositionTicks: Long = 0L,
+    @SerialName("Name") val name: String? = null,
+    @SerialName("MarkerType") val markerType: String? = null
+)
+
+data class SkipMarkers(
+    val introStartSec: Double? = null,
+    val introEndSec: Double? = null,
+    val creditsStartSec: Double? = null,
+    val fromEmbyMarkers: Boolean = false
+)
+
+private val INTRO_NAME_REGEX = Regex("(?i)\\b(op|opening|intro)\\b|片头|主題歌|主题曲")
+private val OUTRO_NAME_REGEX = Regex("(?i)\\b(ed|ending|credits|outro)\\b|片尾")
+
+fun resolveSkipMarkers(
+    chapters: List<EmbyChapter>,
+    durationSec: Double,
+    fallbackIntroSec: Int,
+    fallbackOutroSec: Int
+): SkipMarkers {
+    val sorted = chapters.sortedBy { it.startPositionTicks }
+    var introStart: Double? = null
+    var introEnd: Double? = null
+    var creditsStart: Double? = null
+
+    for (ch in sorted) {
+        val sec = ticksToSeconds(ch.startPositionTicks)
+        when (ch.markerType?.lowercase()) {
+            "introstart" -> if (introStart == null) introStart = sec
+            "introend" -> if (introEnd == null) introEnd = sec
+            "creditsstart" -> if (creditsStart == null) creditsStart = sec
+        }
+    }
+
+    if (introStart == null || introEnd == null) {
+        for (i in sorted.indices) {
+            val ch = sorted[i]
+            val name = ch.name?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            val sec = ticksToSeconds(ch.startPositionTicks)
+            if (introEnd == null && sec <= maxOf(durationSec * 0.4, 300.0) && INTRO_NAME_REGEX.containsMatchIn(name)) {
+                val nextSec = sorted.getOrNull(i + 1)?.let { ticksToSeconds(it.startPositionTicks) }
+                if (nextSec != null && nextSec - sec in 30.0..180.0) {
+                    introStart = sec
+                    introEnd = nextSec
+                }
+            }
+        }
+    }
+
+    if (creditsStart == null && durationSec > 180.0) {
+        for (ch in sorted) {
+            val name = ch.name?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            val sec = ticksToSeconds(ch.startPositionTicks)
+            if (sec >= durationSec * 0.7 && OUTRO_NAME_REGEX.containsMatchIn(name)) {
+                creditsStart = sec
+                break
+            }
+        }
+    }
+
+    val hasEmby = (introEnd != null) || (creditsStart != null)
+    val finalIntroStart = introStart ?: if (introEnd != null) 0.0 else if (fallbackIntroSec > 0) 0.0 else null
+    val finalIntroEnd = introEnd ?: if (fallbackIntroSec > 0) fallbackIntroSec.toDouble() else null
+    val finalCreditsStart = creditsStart ?: if (fallbackOutroSec > 0 && durationSec > fallbackOutroSec + 60.0) {
+        durationSec - fallbackOutroSec
+    } else null
+
+    return SkipMarkers(
+        introStartSec = finalIntroStart,
+        introEndSec = finalIntroEnd,
+        creditsStartSec = finalCreditsStart,
+        fromEmbyMarkers = hasEmby
+    )
 }

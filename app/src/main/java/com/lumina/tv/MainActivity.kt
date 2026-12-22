@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                                 session = activeSession,
                                 prefs = prefs,
                                 embyApi = app.embyApi,
+                                store = app.serverStore,
                                 rootContainer = rootContainer,
                                 videoSurfaceHost = videoSurfaceHost,
                                 subtitleOverlayHost = subtitleOverlayHost,

@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +59,8 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(LuminaColors.Bg)
-            .padding(horizontal = 52.dp, vertical = 32.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 52.dp, vertical = 28.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -156,6 +159,42 @@ fun SettingsScreen(
                             text = "${sec}秒",
                             primary = prefs.bufferDurationSec == sec,
                             onClick = { scope.launch { store.updateBufferDurationSec(sec) } }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text(
+                        "跳过片头片尾（默认 ${prefs.defaultIntroSec}s / ${prefs.defaultOutroSec}s）",
+                        color = LuminaColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "优先读取 Emby 章节/片头标记；无标记时按设定时长自动跳过（播放页可按剧集单独微调）",
+                        color = LuminaColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LuminaButton(
+                        text = if (prefs.skipIntroOutroEnabled) "自动跳过：开" else "自动跳过：关",
+                        primary = prefs.skipIntroOutroEnabled,
+                        compact = true,
+                        onClick = { scope.launch { store.updateSkipIntroOutroEnabled(!prefs.skipIntroOutroEnabled) } }
+                    )
+                    listOf(90 to "90秒", 105 to "105秒", 120 to "120秒", 0 to "仅标记").forEach { (sec, label) ->
+                        LuminaButton(
+                            text = label,
+                            primary = prefs.defaultIntroSec == sec && prefs.defaultOutroSec == sec,
+                            compact = true,
+                            onClick = { scope.launch { store.updateDefaultSkipDurations(sec, sec) } }
                         )
                     }
                 }
