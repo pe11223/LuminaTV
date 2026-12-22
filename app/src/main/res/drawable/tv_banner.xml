@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="180"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#0B0E14" android:offset="0.0" />
+                <item android:color="#102038" android:offset="0.65" />
+                <item android:color="#0D2C44" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft glow halo -->
+    <path
+        android:fillColor="#1838BDF8"
+        android:pathData="M160,90m-56,0a56,56 0,1 1,112 0a56,56 0,1 1,-112 0" />
+    <!-- Outer cinema ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M160,90m-38,0a38,38 0,1 1,76 0a38,38 0,1 1,-76 0"
+        android:strokeWidth="3.5"
+        android:strokeColor="#38BDF8" />
+    <!-- Play prism -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M150,70 L182,90 L150,110 Z" />
+</vector>

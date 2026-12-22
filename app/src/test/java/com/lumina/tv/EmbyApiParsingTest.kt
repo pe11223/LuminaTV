@@ -1,0 +1,114 @@
+package com.lumina.tv
+
+import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.EmbyItemsResponse
+import com.lumina.tv.data.emby.PlaybackProgressBody
+import com.lumina.tv.data.emby.PlaybackStartBody
+import com.lumina.tv.data.emby.PlaybackStopBody
+import com.lumina.tv.data.emby.formatDuration
+import com.lumina.tv.data.emby.secondsToTicks
+import com.lumina.tv.data.emby.ticksToSeconds
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EmbyApiParsingTest {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+
+    @Test
+    fun parsesEpisodeWithSubtitlesAndProgress() {
+        val raw = """
+        {
+          "Items": [{
+            "Id": "113294",
+            "Name": "世界最强的魔术师少年再度戴上面具",
+            "Type": "Episode",
+            "SeriesId": "113290",
+            "SeriesName": "冰剑的魔术师将要统一世界",
+            "ParentIndexNumber": 2,
+            "IndexNumber": 2,
+            "RunTimeTicks": 14550000000,
+            "UserData": { "PlaybackPositionTicks": 2700000000, "Played": false, "IsFavorite": true },
+            "MediaSources": [{
+              "Id": "ms1",
+              "Container": "mkv",
+              "MediaStreams": [
+                { "Index": 0, "Type": "Video", "Codec": "hevc", "Width": 1920, "Height": 1080 },
+                { "Index": 1, "Type": "Audio", "Codec": "aac", "Language": "jpn" },
+                { "Index": 2, "Type": "Subtitle", "Codec": "subrip", "Language": "chi" }
+              ]
+            }]
+          }],
+          "TotalRecordCount": 1
+        }
+        """.trimIndent()
+
+        val parsed = json.decodeFromString<EmbyItemsResponse>(raw)
+        assertEquals(1, parsed.items.size)
+        val ep = parsed.items.first()
+        assertEquals("S02E02", ep.episodeBadge)
+        assertEquals("冰剑的魔术师将要统一世界", ep.displayTitle)
+        assertEquals("S02E02 · 世界最强的魔术师少年再度戴上面具", ep.displaySubtitle)
+        assertEquals(270.0, ticksToSeconds(ep.userData?.playbackPositionTicks), 0.01)
+        assertEquals(2700000000L, secondsToTicks(270.0))
+        assertTrue(ep.progressFraction > 0.18f && ep.progressFraction < 0.19f)
+        assertEquals(listOf("1080P", "HEVC", "AAC", "SRT"), ep.mediaBadges)
+    }
+
+    @Test
+    fun buildsDirectStreamUrlAndRedactsSecrets() {
+        val url = EmbyApiClient.buildDirectStreamUrl(
+            serverUrl = "http://192.168.1.97:8096/",
+            itemId = "113294",
+            mediaSourceId = "abc123",
+            apiKey = "secret_token_xyz"
+        )
+        assertTrue(url.startsWith("http://192.168.1.97:8096/emby/Videos/113294/stream?"))
+        assertTrue(url.contains("static=true"))
+        assertTrue(url.contains("MediaSourceId=abc123"))
+        assertTrue(url.contains("api_key=secret_token_xyz"))
+
+        val redacted = EmbyApiClient.redactUrl(url)
+        assertFalse(redacted.contains("secret_token_xyz"))
+        assertTrue(redacted.contains("api_key=<REDACTED>"))
+    }
+
+    @Test
+    fun formatsDurationsCorrectly() {
+        assertEquals("00:00", formatDuration(0.0))
+        assertEquals("04:30", formatDuration(270.0))
+        assertEquals("1:02:05", formatDuration(3725.0))
+    }
+
+    @Test
+    fun serializesPlaybackSyncBodiesWithPlaySessionIdAndDefaults() {
+        val enc = Json { encodeDefaults = true }
+        val startJson = enc.encodeToString(
+            PlaybackStartBody(itemId = "113294", mediaSourceId = "ms1", playSessionId = "ps123", positionTicks = 100L)
+        )
+        assertTrue(startJson.contains("\"ItemId\":\"113294\""))
+        assertTrue(startJson.contains("\"MediaSourceId\":\"ms1\""))
+        assertTrue(startJson.contains("\"PlaySessionId\":\"ps123\""))
+        assertTrue(startJson.contains("\"PlayMethod\":\"DirectStream\""))
+        assertTrue(startJson.contains("\"CanSeek\":true"))
+        assertTrue(startJson.contains("\"IsPaused\":false"))
+
+        val progJson = enc.encodeToString(
+            PlaybackProgressBody(itemId = "113294", mediaSourceId = "ms1", playSessionId = "ps123", positionTicks = 200L, isPaused = true, eventName = "pause")
+        )
+        assertTrue(progJson.contains("\"PlaySessionId\":\"ps123\""))
+        assertTrue(progJson.contains("\"PositionTicks\":200"))
+        assertTrue(progJson.contains("\"CanSeek\":true"))
+        assertTrue(progJson.contains("\"IsPaused\":true"))
+        assertTrue(progJson.contains("\"EventName\":\"pause\""))
+
+        val stopJson = enc.encodeToString(
+            PlaybackStopBody(itemId = "113294", mediaSourceId = "ms1", playSessionId = "ps123", positionTicks = 300L)
+        )
+        assertTrue(stopJson.contains("\"PlaySessionId\":\"ps123\""))
+        assertTrue(stopJson.contains("\"PositionTicks\":300"))
+    }
+}

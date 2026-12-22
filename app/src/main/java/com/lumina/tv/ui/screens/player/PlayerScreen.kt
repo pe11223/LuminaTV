@@ -1,0 +1,790 @@
+package com.lumina.tv.ui.screens.player
+
+import android.app.Activity
+import android.graphics.drawable.ColorDrawable
+import android.view.KeyEvent
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Text
+import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.EmbyItem
+import com.lumina.tv.data.emby.ServerSession
+import com.lumina.tv.data.emby.formatDuration
+import com.lumina.tv.data.store.PlayerPreferences
+import com.lumina.tv.player.ExoPlayerController
+import com.lumina.tv.player.MpvPlayerController
+import com.lumina.tv.player.PlayerEngine
+import com.lumina.tv.player.formatNetworkSpeed
+import com.lumina.tv.ui.components.LuminaButton
+import com.lumina.tv.ui.components.SpecBadge
+import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.tvFocusHighlight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class OsdPanel { NONE, SUBTITLE, AUDIO, SPEED, INFO }
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun PlayerScreen(
+    itemId: String,
+    startSec: Double,
+    session: ServerSession,
+    prefs: PlayerPreferences,
+    embyApi: EmbyApiClient,
+    rootContainer: FrameLayout,
+    videoSurfaceHost: FrameLayout,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rootFocus = remember { FocusRequester() }
+    val playBtnFocus = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
+    val errorFocus = remember { FocusRequester() }
+
+    var activeEngine by remember { mutableStateOf(if (prefs.playerEngine == "mpv") "mpv" else "exo") }
+    var resumePosSec by remember { mutableDoubleStateOf(startSec) }
+    var streamUrl by remember { mutableStateOf<String?>(null) }
+    var item by remember { mutableStateOf<EmbyItem?>(null) }
+    var mediaSourceId by remember { mutableStateOf<String?>(null) }
+    var playSessionId by remember(itemId) { mutableStateOf(java.util.UUID.randomUUID().toString().replace("-", "")) }
+    var stoppedReported by remember(itemId) { mutableStateOf(false) }
+
+    val controller: PlayerEngine = remember(activeEngine) {
+        if (activeEngine == "mpv") {
+            MpvPlayerController(
+                context = context,
+                useHwDec = prefs.useHwDec,
+                cacheSizeMb = prefs.cacheSizeMb,
+                defaultSubLang = prefs.defaultSubLang,
+                defaultAudioLang = prefs.defaultAudioLang,
+                initialSubScale = prefs.subScale
+            )
+        } else {
+            ExoPlayerController(
+                context = context,
+                initialSubScale = prefs.subScale
+            )
+        }
+    }
+    val playState by controller.state.collectAsState()
+
+    var osdVisible by remember { mutableStateOf(false) }
+    var activePanel by remember { mutableStateOf(OsdPanel.NONE) }
+    var seekHintText by remember { mutableStateOf<String?>(null) }
+    var lastOsdInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    fun touchOsd() {
+        osdVisible = true
+        lastOsdInteraction = System.currentTimeMillis()
+    }
+
+    fun switchEngine() {
+        val currentPos = controller.state.value.positionSec
+        if (currentPos > 1.0) resumePosSec = currentPos
+        activePanel = OsdPanel.NONE
+        activeEngine = if (activeEngine == "exo") "mpv" else "exo"
+        touchOsd()
+    }
+
+    fun exitPlayer() {
+        stoppedReported = true
+        val pos = controller.state.value.positionSec
+        val msId = mediaSourceId
+        val psId = playSessionId
+        scope.launch {
+            embyApi.reportPlaybackStopped(session, itemId, msId, psId, pos)
+            onExit()
+        }
+    }
+
+    BackHandler {
+        when {
+            activePanel != OsdPanel.NONE -> activePanel = OsdPanel.NONE
+            osdVisible -> osdVisible = false
+            else -> exitPlayer()
+        }
+    }
+
+    // Keep TV screen awake, make window/container transparent, and guarantee stop report on exit
+    DisposableEffect(Unit) {
+        val window = (context as? Activity)?.window
+        val prevWindowBg = window?.decorView?.background
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        rootContainer.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        videoSurfaceHost.visibility = View.VISIBLE
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            videoSurfaceHost.removeAllViews()
+            videoSurfaceHost.visibility = View.GONE
+            rootContainer.setBackgroundColor(0xFF0B0E14.toInt())
+            window?.setBackgroundDrawable(prevWindowBg)
+            if (!stoppedReported) {
+                stoppedReported = true
+                val pos = controller.state.value.positionSec
+                val msId = mediaSourceId
+                val psId = playSessionId
+                kotlinx.coroutines.CoroutineScope(
+                    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+                ).launch {
+                    embyApi.reportPlaybackStopped(session, itemId, msId, psId, pos)
+                }
+            }
+        }
+    }
+
+    // Lifecycle per engine instance with native SurfaceView beneath ComposeView
+    DisposableEffect(controller) {
+        controller.initialize()
+        val surfaceView = SurfaceView(context).apply {
+            keepScreenOn = true
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setZOrderOnTop(false)
+            setZOrderMediaOverlay(false)
+        }
+        videoSurfaceHost.removeAllViews()
+        videoSurfaceHost.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        controller.attachSurfaceView(surfaceView)
+        onDispose {
+            val pos = controller.state.value.positionSec
+            if (pos > 1.0) resumePosSec = pos
+            controller.detachSurfaceView()
+            videoSurfaceHost.removeAllViews()
+            controller.destroy()
+        }
+    }
+
+    // Fetch metadata & direct stream URL once per item
+    LaunchedEffect(itemId) {
+        runCatching {
+            val detail = embyApi.getItemDetail(session, itemId)
+            item = detail
+            val playInfo = runCatching { embyApi.getPlaybackInfo(session, itemId) }.getOrNull()
+            val msId = playInfo?.mediaSources?.firstOrNull()?.id
+                ?: detail.mediaSources.firstOrNull()?.id
+            val psId = playInfo?.playSessionId?.takeIf { it.isNotBlank() } ?: playSessionId
+            mediaSourceId = msId
+            playSessionId = psId
+            val url = EmbyApiClient.buildDirectStreamUrl(
+                serverUrl = session.serverUrl,
+                itemId = itemId,
+                mediaSourceId = msId,
+                apiKey = session.accessToken,
+                playSessionId = psId
+            )
+            streamUrl = url
+            embyApi.reportPlaybackStart(session, itemId, msId, psId, startSec)
+        }
+    }
+
+    // Load URL whenever URL or active engine changes
+    LaunchedEffect(controller, streamUrl) {
+        val url = streamUrl ?: return@LaunchedEffect
+        controller.load(url, startPosSec = resumePosSec)
+    }
+
+    // Immediately sync pause/unpause state and initial ready state to Emby
+    LaunchedEffect(itemId, mediaSourceId, playSessionId, playState.isReady, playState.isPlaying) {
+        if (playState.isReady && playState.durationSec > 0.0) {
+            val isPaused = !playState.isPlaying
+            embyApi.reportPlaybackProgress(
+                session = session,
+                itemId = itemId,
+                mediaSourceId = mediaSourceId,
+                playSessionId = playSessionId,
+                posSec = playState.positionSec,
+                isPaused = isPaused,
+                eventName = if (isPaused) "pause" else "unpause"
+            )
+        }
+    }
+
+    // Report playback progress to Emby every 10 seconds
+    LaunchedEffect(itemId, mediaSourceId, playSessionId, controller) {
+        while (true) {
+            delay(10_000)
+            val s = controller.state.value
+            if (s.isReady && s.durationSec > 0.0) {
+                embyApi.reportPlaybackProgress(
+                    session = session,
+                    itemId = itemId,
+                    mediaSourceId = mediaSourceId,
+                    playSessionId = playSessionId,
+                    posSec = s.positionSec,
+                    isPaused = !s.isPlaying,
+                    eventName = "timeupdate"
+                )
+            }
+        }
+    }
+
+    // Auto-hide OSD after 5s idle when playing and no panel is open
+    LaunchedEffect(osdVisible, activePanel, lastOsdInteraction, playState.isPlaying) {
+        if (osdVisible && activePanel == OsdPanel.NONE && playState.isPlaying) {
+            delay(5000)
+            if (System.currentTimeMillis() - lastOsdInteraction >= 4800) {
+                osdVisible = false
+            }
+        }
+    }
+
+    // Auto-hide seek hint pill
+    LaunchedEffect(seekHintText) {
+        if (seekHintText != null) {
+            delay(1200)
+            seekHintText = null
+        }
+    }
+
+    LaunchedEffect(osdVisible, activePanel, playState.errorMessage) {
+        val target = when {
+            playState.errorMessage != null -> errorFocus
+            activePanel != OsdPanel.NONE -> panelFocus
+            osdVisible -> playBtnFocus
+            else -> rootFocus
+        }
+        repeat(4) {
+            delay(50)
+            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+    }
+
+    val idleFocusActive = !osdVisible && activePanel == OsdPanel.NONE && playState.errorMessage == null
+    val bottomEnabled = activePanel == OsdPanel.NONE && playState.errorMessage == null
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { ev ->
+                if (ev.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (ev.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER -> {
+                        if (idleFocusActive) {
+                            controller.togglePause()
+                            touchOsd()
+                            true
+                        } else {
+                            touchOsd()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        controller.togglePause()
+                        touchOsd()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (idleFocusActive) {
+                            controller.seekRelative(-10.0)
+                            val target = (playState.positionSec - 10.0).coerceAtLeast(0.0)
+                            seekHintText = "-10s · ${formatDuration(target)}"
+                            true
+                        } else {
+                            touchOsd()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (idleFocusActive) {
+                            controller.seekRelative(10.0)
+                            val target = (playState.positionSec + 10.0)
+                                .coerceAtMost(playState.durationSec.coerceAtLeast(0.0))
+                            seekHintText = "+10s · ${formatDuration(target)}"
+                            true
+                        } else {
+                            touchOsd()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        controller.seekRelative(-10.0)
+                        val target = (playState.positionSec - 10.0).coerceAtLeast(0.0)
+                        seekHintText = "-10s · ${formatDuration(target)}"
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        controller.seekRelative(10.0)
+                        val target = (playState.positionSec + 10.0)
+                            .coerceAtMost(playState.durationSec.coerceAtLeast(0.0))
+                        seekHintText = "+10s · ${formatDuration(target)}"
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_MENU -> {
+                        if (idleFocusActive) {
+                            touchOsd()
+                            true
+                        } else {
+                            touchOsd()
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (activePanel != OsdPanel.NONE) {
+                        activePanel = OsdPanel.NONE
+                    } else if (osdVisible) {
+                        osdVisible = false
+                    } else {
+                        touchOsd()
+                    }
+                }
+            }
+    ) {
+        // Dedicated invisible focus sink when OSD, side panels, and error overlay are closed
+        Box(
+            modifier = Modifier
+                .size(1.dp)
+                .focusRequester(rootFocus)
+                .focusable(enabled = idleFocusActive)
+        )
+
+        // Crisp transparent outlined subtitles for Media3 (top OP/note + bottom dialogue)
+        if (activeEngine == "exo" && playState.topSubtitleLines.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 64.dp, vertical = if (osdVisible) 104.dp else 32.dp)
+            ) {
+                OutlinedSubtitleText(
+                    text = playState.topSubtitleLines.joinToString("\n"),
+                    subScale = playState.subScale
+                )
+            }
+        }
+        if (activeEngine == "exo" && playState.subtitleLines.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 64.dp, vertical = if (osdVisible) 128.dp else 44.dp)
+            ) {
+                OutlinedSubtitleText(
+                    text = playState.subtitleLines.joinToString("\n"),
+                    subScale = playState.subScale
+                )
+            }
+        }
+
+        // Live network speed indicator while buffering
+        if (playState.isBuffering && playState.errorMessage == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xAA0B0E14))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = formatNetworkSpeed(playState.networkSpeedBytesPerSec),
+                    color = LuminaColors.Accent,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Error overlay with 1-click fallback to the other engine
+        playState.errorMessage?.let { msg ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE131926))
+                    .padding(28.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(msg, color = LuminaColors.Danger, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LuminaButton(
+                            text = if (activeEngine == "exo") "改用 MPV 播放" else "改用 Media3 播放",
+                            primary = true,
+                            onClick = { switchEngine() },
+                            modifier = Modifier.focusRequester(errorFocus)
+                        )
+                        LuminaButton("返回", onClick = { exitPlayer() })
+                    }
+                }
+            }
+        }
+
+        // Floating seek preview pill
+        AnimatedVisibility(
+            visible = seekHintText != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 42.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xCC0B0E14))
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = seekHintText.orEmpty(),
+                    color = LuminaColors.Accent,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Translucent Top + Bottom OSD
+        AnimatedVisibility(
+            visible = osdVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                // Top bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xCC06090F), Color.Transparent))
+                        )
+                        .padding(horizontal = 40.dp, vertical = 26.dp)
+                ) {
+                    Text(
+                        text = item?.displayTitle ?: "正在播放",
+                        color = LuminaColors.TextPrimary,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item?.displaySubtitle?.let { SpecBadge(it, accent = true) }
+                        SpecBadge(playState.engineName)
+                        if (playState.resolution.isNotBlank()) SpecBadge(playState.resolution)
+                        if (playState.videoCodec.isNotBlank()) SpecBadge(playState.videoCodec.uppercase())
+                        SpecBadge(if (playState.isHwDecEnabled) "零拷贝硬解" else "软解")
+                    }
+                }
+
+                // Bottom bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE06090F)))
+                        )
+                        .padding(horizontal = 40.dp, vertical = 24.dp)
+                ) {
+                    val progress = if (playState.durationSec > 0.0) {
+                        (playState.positionSec / playState.durationSec).toFloat().coerceIn(0f, 1f)
+                    } else 0f
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(formatDuration(playState.positionSec), color = LuminaColors.TextPrimary, fontSize = 13.sp)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color(0x44FFFFFF))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress)
+                                    .height(5.dp)
+                                    .background(LuminaColors.Accent)
+                            )
+                        }
+                        Text(formatDuration(playState.durationSec), color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LuminaButton(
+                            text = if (playState.isPlaying) "暂停" else "播放",
+                            primary = true,
+                            enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(playBtnFocus),
+                            onClick = { controller.togglePause(); touchOsd() }
+                        )
+                        LuminaButton("快退 30s", enabled = bottomEnabled, onClick = { controller.seekRelative(-30.0); touchOsd() })
+                        LuminaButton("快进 30s", enabled = bottomEnabled, onClick = { controller.seekRelative(30.0); touchOsd() })
+                        LuminaButton("字幕 (${playState.subtitleTracks.size})", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() })
+                        LuminaButton("音轨 (${playState.audioTracks.size})", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.AUDIO; touchOsd() })
+                        LuminaButton("倍速 ${playState.speed}x", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.SPEED; touchOsd() })
+                        LuminaButton("内核: ${playState.engineName}", enabled = bottomEnabled, onClick = { switchEngine() })
+                        LuminaButton("信息", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.INFO; touchOsd() })
+                    }
+                }
+            }
+        }
+
+        // Right-side modal picker panel
+        AnimatedVisibility(
+            visible = activePanel != OsdPanel.NONE,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 36.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(340.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEE131926))
+                    .padding(20.dp)
+            ) {
+                when (activePanel) {
+                    OsdPanel.SUBTITLE -> {
+                        Text("字幕轨与调整", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LuminaButton(
+                                "字号-",
+                                modifier = Modifier.focusRequester(panelFocus),
+                                onClick = { controller.setSubScale(playState.subScale - 0.1) }
+                            )
+                            LuminaButton("字号+", onClick = { controller.setSubScale(playState.subScale + 0.1) })
+                            LuminaButton("关闭", onClick = { controller.selectSubtitle("no") })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.height(220.dp)
+                        ) {
+                            items(playState.subtitleTracks, key = { it.id }) { tr ->
+                                PanelRow(
+                                    label = tr.displayLabel,
+                                    selected = tr.id == playState.activeSubId,
+                                    onClick = {
+                                        controller.selectSubtitle(tr.id)
+                                        activePanel = OsdPanel.NONE
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    OsdPanel.AUDIO -> {
+                        Text("音轨选择", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(10.dp))
+                        if (playState.audioTracks.isEmpty()) {
+                            LuminaButton(
+                                "关闭",
+                                modifier = Modifier.focusRequester(panelFocus),
+                                onClick = { activePanel = OsdPanel.NONE }
+                            )
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.height(220.dp)
+                            ) {
+                                itemsIndexed(playState.audioTracks, key = { _, it -> it.id }) { idx, tr ->
+                                    PanelRow(
+                                        label = tr.displayLabel,
+                                        selected = tr.id == playState.activeAudioId,
+                                        modifier = if (idx == 0) Modifier.focusRequester(panelFocus) else Modifier,
+                                        onClick = {
+                                            controller.selectAudio(tr.id)
+                                            activePanel = OsdPanel.NONE
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    OsdPanel.SPEED -> {
+                        Text("播放倍速", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(10.dp))
+                        val speeds = listOf(0.75, 1.0, 1.25, 1.5, 2.0)
+                        val focusIdx = speeds.indexOfFirst { kotlin.math.abs(playState.speed - it) < 0.01 }.coerceAtLeast(0)
+                        speeds.forEachIndexed { idx, sp ->
+                            PanelRow(
+                                label = "${sp}x",
+                                selected = kotlin.math.abs(playState.speed - sp) < 0.01,
+                                modifier = if (idx == focusIdx) Modifier.focusRequester(panelFocus) else Modifier,
+                                onClick = {
+                                    controller.setSpeed(sp)
+                                    activePanel = OsdPanel.NONE
+                                }
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    OsdPanel.INFO -> {
+                        Text("播放信息", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(10.dp))
+                        InfoLine("内核", playState.engineName)
+                        InfoLine("分辨率", playState.resolution.ifBlank { "—" })
+                        InfoLine("视频编码", playState.videoCodec.ifBlank { "—" })
+                        InfoLine("解码器", playState.hwdecCurrent.ifBlank { playState.hwdecMode })
+                        InfoLine("累计丢帧", playState.droppedFrames.toString())
+                        InfoLine("当前网速", formatNetworkSpeed(playState.networkSpeedBytesPerSec))
+                        InfoLine("字幕缩放", "%.1fx".format(playState.subScale))
+                        Spacer(Modifier.height(10.dp))
+                        LuminaButton(
+                            "关闭",
+                            modifier = Modifier.focusRequester(panelFocus),
+                            onClick = { activePanel = OsdPanel.NONE }
+                        )
+                    }
+                    OsdPanel.NONE -> Unit
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun OutlinedSubtitleText(text: String, subScale: Double) {
+    val baseStyle = TextStyle(
+        fontSize = (25.0 * subScale).sp,
+        fontWeight = FontWeight.SemiBold,
+        lineHeight = (33.0 * subScale).sp
+    )
+    // Crisp black outline + soft drop shadow (zero background box)
+    Text(
+        text = text,
+        textAlign = TextAlign.Center,
+        color = Color(0xF0000000),
+        style = baseStyle.copy(
+            drawStyle = Stroke(width = 7f, join = StrokeJoin.Round),
+            shadow = Shadow(
+                color = Color(0xBB000000),
+                offset = Offset(0f, 2f),
+                blurRadius = 6f
+            )
+        )
+    )
+    Text(
+        text = text,
+        textAlign = TextAlign.Center,
+        color = Color.White,
+        style = baseStyle
+    )
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PanelRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .tvFocusHighlight(focused, RoundedCornerShape(8.dp), scale = 1.02f, borderWidth = 2.dp)
+            .background(
+                when {
+                    selected -> LuminaColors.AccentSoft
+                    focused -> Color(0xFF263552)
+                    else -> Color(0x550B0E14)
+                }
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) LuminaColors.Accent else LuminaColors.TextPrimary,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = LuminaColors.TextSecondary, fontSize = 13.sp)
+        Text(value, color = LuminaColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}

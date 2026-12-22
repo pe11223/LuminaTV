@@ -1,0 +1,321 @@
+package com.lumina.tv.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.EmbyItem
+import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.tvFocusHighlight
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun SpecBadge(text: String, accent: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (accent) LuminaColors.AccentSoft else Color(0x33FFFFFF))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (accent) LuminaColors.Accent else LuminaColors.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun ContinueCard(
+    item: EmbyItem,
+    serverUrl: String,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val backdropTarget = item.primaryBackdropTarget
+    val imgUrl = remember(item.id, serverUrl) {
+        if (backdropTarget != null) {
+            EmbyApiClient.buildImageUrl(serverUrl, backdropTarget.first, backdropTarget.second, "Backdrop", 480)
+        } else {
+            EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 480)
+        }
+    }
+
+    Column(modifier = modifier.width(236.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+                .background(LuminaColors.Surface)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused()
+                }
+                .clickable(onClick = onClick)
+        ) {
+            AsyncImage(
+                model = imgUrl,
+                contentDescription = item.displayTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1f to Color(0xCC06090F)
+                        )
+                    )
+            )
+            item.episodeBadge?.let { badge ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xBB0B0E14))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(badge, color = LuminaColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (item.progressFraction > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(Color(0x44FFFFFF))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(item.progressFraction)
+                            .height(3.5.dp)
+                            .background(LuminaColors.Accent)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.displayTitle,
+            color = if (focused) LuminaColors.TextPrimary else Color(0xFFE2E8F0),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        item.displaySubtitle?.let { sub ->
+            Text(
+                text = sub,
+                color = LuminaColors.TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun LibraryCard(
+    item: EmbyItem,
+    serverUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val imgUrl = remember(item.id, serverUrl) {
+        EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 420)
+    }
+
+    Box(
+        modifier = modifier
+            .width(196.dp)
+            .aspectRatio(16f / 9f)
+            .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+            .background(LuminaColors.Surface)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = imgUrl,
+            contentDescription = item.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0x440B0E14),
+                        1f to Color(0xCC06090F)
+                    )
+                )
+        )
+        Text(
+            text = item.name,
+            color = LuminaColors.TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(12.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun PosterCard(
+    item: EmbyItem,
+    serverUrl: String,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val imgUrl = remember(item.id, serverUrl) {
+        val tag = item.imageTags["Primary"] ?: item.seriesPrimaryImageTag
+        EmbyApiClient.buildImageUrl(serverUrl, item.id, tag, "Primary", 360)
+    }
+
+    Column(modifier = modifier.width(142.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+                .background(LuminaColors.Surface)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    if (it.isFocused) onFocused()
+                }
+                .clickable(onClick = onClick)
+        ) {
+            AsyncImage(
+                model = imgUrl,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            item.communityRating?.takeIf { it > 0 }?.let { rating ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xBB0B0E14))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "%.1f".format(rating),
+                        color = LuminaColors.Warning,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.name,
+            color = if (focused) LuminaColors.TextPrimary else Color(0xFFE2E8F0),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        item.productionYear?.let { year ->
+            Text(text = year.toString(), color = LuminaColors.TextMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+fun LuminaButton(
+    text: String,
+    primary: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        primary && focused -> LuminaColors.Accent
+        primary -> Color(0xFF0EA5E9)
+        focused -> Color(0xFF263552)
+        else -> Color(0x661B2335)
+    }
+    val fg = if (primary) LuminaColors.AccentOn else LuminaColors.TextPrimary
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .tvFocusHighlight(
+                focused = focused,
+                shape = RoundedCornerShape(10.dp),
+                scale = 1.06f,
+                borderWidth = 2.5.dp,
+                borderColor = if (primary) Color.White else LuminaColors.Accent
+            )
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}

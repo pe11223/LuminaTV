@@ -1,0 +1,460 @@
+package com.lumina.tv.player
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import android.view.SurfaceView
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+@OptIn(UnstableApi::class)
+class ExoPlayerController(
+    private val context: Context,
+    private val initialSubScale: Float
+) : PlayerEngine {
+
+    private var player: ExoPlayer? = null
+    private var trackSelector: DefaultTrackSelector? = null
+    private var attachedSurfaceView: SurfaceView? = null
+    private val rxBytesCounter = AtomicLong(0L)
+    private var lastTracks: Tracks = Tracks.EMPTY
+    private var pollJob: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val speedTransferListener = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+        override fun onBytesTransferred(
+            source: DataSource,
+            dataSpec: DataSpec,
+            isNetwork: Boolean,
+            bytesTransferred: Int
+        ) {
+            if (bytesTransferred > 0) {
+                rxBytesCounter.addAndGet(bytesTransferred.toLong())
+            }
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+    }
+
+    private val _state = MutableStateFlow(
+        PlaybackState(
+            engineName = "Media3",
+            hwdecMode = "mediacodec-surface",
+            subScale = initialSubScale.toDouble()
+        )
+    )
+    override val state: StateFlow<PlaybackState> = _state
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> {
+                    _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                }
+                Player.STATE_READY -> {
+                    val p = player ?: return
+                    _state.update {
+                        it.copy(
+                            isReady = true,
+                            isBuffering = false,
+                            durationSec = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0,
+                            endedEof = false
+                        )
+                    }
+                }
+                Player.STATE_ENDED -> {
+                    _state.update { it.copy(isPlaying = false, isBuffering = false, endedEof = true) }
+                }
+                Player.STATE_IDLE -> Unit
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                _state.update { it.copy(resolution = "${videoSize.width}x${videoSize.height}") }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            lastTracks = tracks
+            val audioList = mutableListOf<TrackInfo>()
+            val subList = mutableListOf<TrackInfo>()
+            var activeAudio = "auto"
+            var activeSub = "no"
+            var videoCodec = _state.value.videoCodec
+
+            tracks.groups.forEachIndexed { groupIdx, group ->
+                when (group.type) {
+                    C.TRACK_TYPE_VIDEO -> {
+                        if (group.isSelected && group.length > 0) {
+                            val fmt = group.getTrackFormat(0)
+                            val mime = fmt.sampleMimeType.orEmpty().substringAfter('/')
+                            if (mime.isNotBlank()) videoCodec = mime.uppercase()
+                            if (fmt.width > 0 && fmt.height > 0 && _state.value.resolution.isBlank()) {
+                                _state.update { it.copy(resolution = "${fmt.width}x${fmt.height}") }
+                            }
+                        }
+                    }
+                    C.TRACK_TYPE_AUDIO -> {
+                        for (trackIdx in 0 until group.length) {
+                            val fmt = group.getTrackFormat(trackIdx)
+                            val id = "$groupIdx:$trackIdx"
+                            val selected = group.isTrackSelected(trackIdx)
+                            if (selected) activeAudio = id
+                            audioList.add(
+                                TrackInfo(
+                                    id = id,
+                                    type = "audio",
+                                    lang = fmt.language.orEmpty(),
+                                    title = fmt.label.orEmpty(),
+                                    codec = fmt.sampleMimeType.orEmpty().substringAfter('/'),
+                                    selected = selected
+                                )
+                            )
+                        }
+                    }
+                    C.TRACK_TYPE_TEXT -> {
+                        for (trackIdx in 0 until group.length) {
+                            val fmt = group.getTrackFormat(trackIdx)
+                            val id = "$groupIdx:$trackIdx"
+                            val selected = group.isTrackSelected(trackIdx)
+                            if (selected) activeSub = id
+                            subList.add(
+                                TrackInfo(
+                                    id = id,
+                                    type = "sub",
+                                    lang = fmt.language.orEmpty(),
+                                    title = fmt.label.orEmpty(),
+                                    codec = fmt.sampleMimeType.orEmpty().substringAfter('/'),
+                                    selected = selected
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            _state.update {
+                it.copy(
+                    videoCodec = videoCodec,
+                    audioTracks = audioList,
+                    subtitleTracks = subList,
+                    activeAudioId = activeAudio,
+                    activeSubId = activeSub
+                )
+            }
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            val topRaw = mutableListOf<String>()
+            val bottomRaw = mutableListOf<String>()
+            for (cue in cueGroup.cues) {
+                val text = cue.text?.toString() ?: continue
+                val isTop = cue.line != Cue.DIMEN_UNSET &&
+                    cue.lineType == Cue.LINE_TYPE_FRACTION &&
+                    cue.line < 0.35f
+                if (isTop) topRaw.add(text) else bottomRaw.add(text)
+            }
+            _state.update {
+                it.copy(
+                    topSubtitleLines = cleanAndDeduplicateSubtitleLines(topRaw),
+                    subtitleLines = cleanAndDeduplicateSubtitleLines(bottomRaw)
+                )
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e("LuminaExo", "Playback error: ${error.errorCodeName} (${error.message})")
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "Media3 播放出错: ${error.errorCodeName}（可切到 MPV 内核重试）"
+                )
+            }
+        }
+    }
+
+    private val analytics = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            Log.i("LuminaExo", "Video decoder: $decoderName (${initializationDurationMs}ms)")
+            _state.update { it.copy(hwdecCurrent = decoderName) }
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long
+        ) {
+            _state.update { it.copy(droppedFrames = it.droppedFrames + droppedFrames) }
+        }
+
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            output: Any,
+            renderTimeMs: Long
+        ) {
+            Log.i("LuminaExo", "First video frame rendered")
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: androidx.media3.common.Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?
+        ) {
+            val mime = format.sampleMimeType.orEmpty().substringAfter('/')
+            if (mime.isNotBlank()) {
+                _state.update { it.copy(videoCodec = mime.uppercase()) }
+            }
+        }
+    }
+
+    override fun initialize(): Boolean {
+        if (player != null) return true
+        return runCatching {
+            val okHttp = OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+
+            val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
+                .setTransferListener(speedTransferListener)
+            val subtitleFactory = ZlibUnwrappingSubtitleParserFactory()
+            val extractorsFactory = ZlibAwareExtractorsFactory(subtitleFactory)
+
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                .setSubtitleParserFactory(subtitleFactory)
+
+            val selector = DefaultTrackSelector(context).apply {
+                setParameters(
+                    buildUponParameters()
+                        .setPreferredTextLanguages("chi", "zho", "zh", "chs", "sc", "zh-CN", "zh-Hans", "cht")
+                        .setPreferredAudioLanguages("jpn", "ja", "chi", "zh")
+                        .setSelectUndeterminedTextLanguage(true)
+                )
+            }
+            trackSelector = selector
+
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+                .build()
+
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                .setEnableDecoderFallback(true)
+
+            val exo = ExoPlayer.Builder(context, renderersFactory)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setTrackSelector(selector)
+                .setLoadControl(loadControl)
+                .build()
+
+            exo.addListener(listener)
+            exo.addAnalyticsListener(analytics)
+            exo.playWhenReady = true
+            player = exo
+            attachedSurfaceView?.let { exo.setVideoSurfaceView(it) }
+
+            pollJob = scope.launch {
+                var lastSampleMs = SystemClock.elapsedRealtime()
+                while (isActive) {
+                    val now = SystemClock.elapsedRealtime()
+                    val elapsedMs = (now - lastSampleMs).coerceAtLeast(1L)
+                    val bytes = rxBytesCounter.getAndSet(0L)
+                    val speedBps = (bytes * 1000L) / elapsedMs
+                    lastSampleMs = now
+
+                    val p = player
+                    if (p != null && p.playbackState != Player.STATE_IDLE) {
+                        val pos = (p.currentPosition.coerceAtLeast(0L)) / 1000.0
+                        val dur = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0
+                        _state.update {
+                            it.copy(
+                                positionSec = pos,
+                                durationSec = dur,
+                                networkSpeedBytesPerSec = speedBps
+                            )
+                        }
+                    } else {
+                        _state.update { it.copy(networkSpeedBytesPerSec = speedBps) }
+                    }
+                    delay(500)
+                }
+            }
+            true
+        }.getOrElse { err ->
+            Log.e("LuminaExo", "ExoPlayer init failed: ${err.message}")
+            _state.update { it.copy(errorMessage = "Media3 初始化失败: ${err.message}") }
+            false
+        }
+    }
+
+    override fun attachSurfaceView(surfaceView: SurfaceView) {
+        attachedSurfaceView = surfaceView
+        player?.setVideoSurfaceView(surfaceView)
+    }
+
+    override fun detachSurfaceView() {
+        attachedSurfaceView?.let { player?.clearVideoSurfaceView(it) } ?: player?.clearVideoSurface()
+        attachedSurfaceView = null
+    }
+
+    override fun load(url: String, startPosSec: Double) {
+        val p = player ?: return
+        rxBytesCounter.set(0L)
+        _state.update {
+            it.copy(
+                isReady = false,
+                isBuffering = true,
+                droppedFrames = 0,
+                networkSpeedBytesPerSec = 0L,
+                topSubtitleLines = emptyList(),
+                subtitleLines = emptyList(),
+                positionSec = startPosSec.coerceAtLeast(0.0),
+                errorMessage = null,
+                endedEof = false
+            )
+        }
+        val mediaItem = MediaItem.fromUri(url)
+        val startMs = (startPosSec * 1000.0).toLong().coerceAtLeast(0L)
+        p.setMediaItem(mediaItem, startMs)
+        p.prepare()
+        p.playWhenReady = true
+    }
+
+    override fun togglePause() {
+        val p = player ?: return
+        p.playWhenReady = !p.isPlaying
+    }
+
+    override fun setPaused(paused: Boolean) {
+        player?.playWhenReady = !paused
+    }
+
+    override fun seekRelative(deltaSeconds: Double) {
+        val p = player ?: return
+        val targetMs = (p.currentPosition + (deltaSeconds * 1000.0).toLong())
+            .coerceIn(0L, p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        p.seekTo(targetMs)
+    }
+
+    override fun seekAbsolute(posSeconds: Double) {
+        val p = player ?: return
+        p.seekTo((posSeconds * 1000.0).toLong().coerceAtLeast(0L))
+    }
+
+    override fun setSpeed(speed: Double) {
+        val clamped = speed.coerceIn(0.5, 2.5)
+        player?.setPlaybackSpeed(clamped.toFloat())
+        _state.update { it.copy(speed = clamped) }
+    }
+
+    override fun selectSubtitle(idOrNo: String) {
+        val selector = trackSelector ?: return
+        val builder = selector.buildUponParameters()
+        if (idOrNo == "no") {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            _state.update {
+                it.copy(
+                    activeSubId = "no",
+                    topSubtitleLines = emptyList(),
+                    subtitleLines = emptyList()
+                )
+            }
+        } else {
+            val parts = idOrNo.split(":")
+            val gIdx = parts.getOrNull(0)?.toIntOrNull() ?: return
+            val tIdx = parts.getOrNull(1)?.toIntOrNull() ?: return
+            val group = lastTracks.groups.getOrNull(gIdx) ?: return
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx)))
+            _state.update { it.copy(activeSubId = idOrNo) }
+        }
+        selector.setParameters(builder)
+    }
+
+    override fun selectAudio(id: String) {
+        val selector = trackSelector ?: return
+        val parts = id.split(":")
+        val gIdx = parts.getOrNull(0)?.toIntOrNull() ?: return
+        val tIdx = parts.getOrNull(1)?.toIntOrNull() ?: return
+        val group = lastTracks.groups.getOrNull(gIdx) ?: return
+        selector.setParameters(
+            selector.buildUponParameters()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx)))
+        )
+        _state.update { it.copy(activeAudioId = id) }
+    }
+
+    override fun setSubScale(scale: Double) {
+        _state.update { it.copy(subScale = scale.coerceIn(0.6, 1.8)) }
+    }
+
+    override fun setSubDelay(delaySec: Double) {
+        _state.update { it.copy(subDelaySec = delaySec.coerceIn(-10.0, 10.0)) }
+    }
+
+    override fun cycleHwDec() {
+        // Media3 always uses zero-copy MediaCodec surface on Android TV
+    }
+
+    override fun destroy() {
+        pollJob?.cancel()
+        scope.cancel()
+        attachedSurfaceView = null
+        val p = player ?: return
+        player = null
+        p.removeListener(listener)
+        p.removeAnalyticsListener(analytics)
+        p.release()
+    }
+}
