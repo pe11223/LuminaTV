@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -19,7 +20,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,11 +29,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
@@ -141,6 +154,7 @@ fun PlayerScreen(
     var osdVisible by remember { mutableStateOf(false) }
     var activePanel by remember { mutableStateOf(OsdPanel.NONE) }
     var seekHintText by remember { mutableStateOf<String?>(null) }
+    var focusedActionLabel by remember { mutableStateOf("") }
     var lastOsdInteraction by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     fun touchOsd() {
@@ -338,11 +352,11 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide OSD after 5s idle when playing and no panel is open
-    LaunchedEffect(osdVisible, activePanel, lastOsdInteraction, playState.isPlaying) {
-        if (osdVisible && activePanel == OsdPanel.NONE && playState.isPlaying) {
-            delay(5000)
-            if (System.currentTimeMillis() - lastOsdInteraction >= 4800) {
+    // Auto-hide OSD with smooth fade-out after 4.5s idle (both playing & paused) when no panel is open
+    LaunchedEffect(osdVisible, activePanel, lastOsdInteraction, playState.errorMessage) {
+        if (osdVisible && activePanel == OsdPanel.NONE && playState.errorMessage == null) {
+            delay(4500)
+            if (System.currentTimeMillis() - lastOsdInteraction >= 4300) {
                 osdVisible = false
             }
         }
@@ -481,7 +495,7 @@ fun PlayerScreen(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 64.dp, vertical = if (osdVisible) 128.dp else 44.dp)
+                    .padding(horizontal = 64.dp, vertical = if (osdVisible) 100.dp else 44.dp)
             ) {
                 OutlinedSubtitleText(
                     text = playState.subtitleLines.joinToString("\n"),
@@ -560,8 +574,8 @@ fun PlayerScreen(
         // Translucent Top + Bottom OSD
         AnimatedVisibility(
             visible = osdVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(450)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -599,9 +613,9 @@ fun PlayerScreen(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xEE06090F)))
+                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD06090F)))
                         )
-                        .padding(horizontal = 40.dp, vertical = 24.dp)
+                        .padding(start = 40.dp, end = 40.dp, top = 16.dp, bottom = 16.dp)
                 ) {
                     val progress = if (playState.durationSec > 0.0) {
                         (playState.positionSec / playState.durationSec).toFloat().coerceIn(0f, 1f)
@@ -621,52 +635,121 @@ fun PlayerScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(3.dp))
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
                                 .background(Color(0x44FFFFFF))
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(bufferedProgress)
-                                    .height(5.dp)
+                                    .height(4.dp)
                                     .background(Color(0x5538BDF8))
                             )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(progress)
-                                    .height(5.dp)
+                                    .height(4.dp)
                                     .background(LuminaColors.Accent)
                             )
                         }
                         Text(formatDuration(playState.durationSec), color = LuminaColors.TextSecondary, fontSize = 13.sp)
                     }
-                    Spacer(Modifier.height(14.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        item {
-                            LuminaButton(
-                                text = if (playState.isPlaying) "暂停" else "播放",
-                                primary = true,
+                        val playLabel = if (playState.isPlaying) "暂停" else "播放"
+                        OsdCircleButton(
+                            icon = if (playState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = playLabel,
+                            primary = true,
+                            enabled = bottomEnabled,
+                            modifier = Modifier.focusRequester(playBtnFocus),
+                            onFocused = { focusedActionLabel = playLabel },
+                            onClick = { controller.togglePause(); touchOsd() }
+                        )
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Replay30,
+                            contentDescription = "快退 30s",
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = "快退 30s" },
+                            onClick = { controller.seekRelative(-30.0); touchOsd() }
+                        )
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Forward30,
+                            contentDescription = "快进 30s",
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = "快进 30s" },
+                            onClick = { controller.seekRelative(30.0); touchOsd() }
+                        )
+                        if (seriesEpisodes.size > 1) {
+                            val epLabel = "选集 (${seriesEpisodes.size})"
+                            OsdCircleButton(
+                                icon = Icons.Rounded.PlaylistPlay,
+                                contentDescription = epLabel,
                                 enabled = bottomEnabled,
-                                compact = true,
-                                modifier = Modifier.focusRequester(playBtnFocus),
-                                onClick = { controller.togglePause(); touchOsd() }
+                                onFocused = { focusedActionLabel = epLabel },
+                                onClick = { activePanel = OsdPanel.EPISODES; touchOsd() }
                             )
                         }
-                        item { LuminaButton("快退 30s", enabled = bottomEnabled, compact = true, onClick = { controller.seekRelative(-30.0); touchOsd() }) }
-                        item { LuminaButton("快进 30s", enabled = bottomEnabled, compact = true, onClick = { controller.seekRelative(30.0); touchOsd() }) }
-                        if (seriesEpisodes.size > 1) {
-                            item {
-                                LuminaButton("选集 (${seriesEpisodes.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.EPISODES; touchOsd() })
+                        val subLabel = "字幕 (${playState.subtitleTracks.size})"
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Subtitles,
+                            contentDescription = subLabel,
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = subLabel },
+                            onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() }
+                        )
+                        val audioLabel = "音轨 (${playState.audioTracks.size})"
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Audiotrack,
+                            contentDescription = audioLabel,
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = audioLabel },
+                            onClick = { activePanel = OsdPanel.AUDIO; touchOsd() }
+                        )
+                        val speedLabel = "倍速 ${playState.speed}x"
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Speed,
+                            contentDescription = speedLabel,
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = speedLabel },
+                            onClick = { activePanel = OsdPanel.SPEED; touchOsd() }
+                        )
+                        val engineLabel = "内核: ${playState.engineName}"
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Memory,
+                            contentDescription = engineLabel,
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = engineLabel },
+                            onClick = { switchEngine() }
+                        )
+                        OsdCircleButton(
+                            icon = Icons.Rounded.Info,
+                            contentDescription = "播放信息",
+                            enabled = bottomEnabled,
+                            onFocused = { focusedActionLabel = "播放信息" },
+                            onClick = { activePanel = OsdPanel.INFO; touchOsd() }
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (focusedActionLabel.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x88131926))
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = focusedActionLabel,
+                                    color = LuminaColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
                             }
                         }
-                        item { LuminaButton("字幕 (${playState.subtitleTracks.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() }) }
-                        item { LuminaButton("音轨 (${playState.audioTracks.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.AUDIO; touchOsd() }) }
-                        item { LuminaButton("倍速 ${playState.speed}x", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.SPEED; touchOsd() }) }
-                        item { LuminaButton("内核: ${playState.engineName}", enabled = bottomEnabled, compact = true, onClick = { switchEngine() }) }
-                        item { LuminaButton("信息", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.INFO; touchOsd() }) }
                     }
                 }
             }
@@ -813,6 +896,53 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun OsdCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onFocused: () -> Unit = {},
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        primary && focused -> LuminaColors.Accent
+        primary -> Color(0xFF0EA5E9)
+        focused -> Color(0xFF263552)
+        else -> Color(0x88131926)
+    }
+    val fg = if (primary) LuminaColors.AccentOn else LuminaColors.TextPrimary
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(44.dp)
+            .tvFocusHighlight(
+                focused = focused,
+                shape = CircleShape,
+                scale = 1.12f,
+                borderWidth = 2.5.dp,
+                borderColor = if (primary) Color.White else LuminaColors.Accent
+            )
+            .background(bg)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = fg,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
