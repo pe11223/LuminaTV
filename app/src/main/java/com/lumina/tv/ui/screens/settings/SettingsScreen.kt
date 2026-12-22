@@ -104,43 +104,29 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("默认播放内核", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("特效字幕渲染（libass）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (prefs.playerEngine == "exo") "Media3 零拷贝硬解 + libass 原生特效字幕"
-                        else "libmpv（支持复杂特效 ASS 字幕）",
+                        if (prefs.assRenderMode != "canvas") "OpenGL 独立线程渲染，动画特效字幕更流畅不卡界面"
+                        else "Canvas 兼容模式（仅当 OpenGL 渲染异常时切换）",
                         color = LuminaColors.TextSecondary,
                         fontSize = 12.sp
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LuminaButton(
-                        text = "Media3 硬解",
-                        primary = prefs.playerEngine == "exo",
-                        onClick = { scope.launch { store.updatePlayerEngine("exo") } }
+                        text = "OpenGL 独立线程（推荐）",
+                        primary = prefs.assRenderMode != "canvas",
+                        compact = true,
+                        onClick = { scope.launch { store.updateAssRenderMode("opengl") } }
                     )
                     LuminaButton(
-                        text = "MPV 内核",
-                        primary = prefs.playerEngine == "mpv",
-                        onClick = { scope.launch { store.updatePlayerEngine("mpv") } }
+                        text = "Canvas 兼容模式",
+                        primary = prefs.assRenderMode == "canvas",
+                        compact = true,
+                        onClick = { scope.launch { store.updateAssRenderMode("canvas") } }
                     )
                 }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("MPV 默认硬件解码", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("仅作用于 MPV 内核；Media3 固定使用零拷贝硬解", color = LuminaColors.TextSecondary, fontSize = 12.sp)
-                }
-                LuminaButton(
-                    text = if (prefs.useHwDec) "已开启（推荐）" else "软件解码",
-                    primary = prefs.useHwDec,
-                    onClick = { scope.launch { store.updateUseHwDec(!prefs.useHwDec) } }
-                )
             }
             Spacer(Modifier.height(14.dp))
             Row(
@@ -151,7 +137,7 @@ fun SettingsScreen(
                 Column {
                     val capMb = com.lumina.tv.data.store.bufferTargetBytesForDuration(prefs.bufferDurationSec) / (1024 * 1024)
                     Text("预缓冲时长（${prefs.bufferDurationSec} 秒）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("纯内存环形缓冲，不占电视存储 · 内存上限 ${capMb} MiB（含 15s 回退缓冲）", color = LuminaColors.TextSecondary, fontSize = 12.sp)
+                    Text("纯内存环形缓冲，不占电视存储 · 内存上限 ${capMb} MiB（含 20s 回退缓冲，减少网盘请求）", color = LuminaColors.TextSecondary, fontSize = 12.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(60, 120, 180, 300).forEach { sec ->

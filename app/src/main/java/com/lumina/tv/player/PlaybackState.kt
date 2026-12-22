@@ -28,21 +28,25 @@ data class TrackInfo(
         }
 }
 
+data class PlaybackProgress(
+    val positionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val bufferedAheadSec: Double = 0.0,
+    val networkSpeedBytesPerSec: Long = 0L
+)
+
 data class PlaybackState(
     val engineName: String = "Media3",
     val isReady: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = true,
-    val positionSec: Double = 0.0,
-    val durationSec: Double = 0.0,
     val speed: Double = 1.0,
     val hwdecMode: String = "mediacodec-surface",
     val hwdecCurrent: String = "",
     val videoCodec: String = "",
     val resolution: String = "",
     val droppedFrames: Int = 0,
-    val networkSpeedBytesPerSec: Long = 0L,
-    val bufferedAheadSec: Double = 0.0,
+    val assRenderMode: String = "opengl",
     val audioTracks: List<TrackInfo> = emptyList(),
     val subtitleTracks: List<TrackInfo> = emptyList(),
     val activeAudioId: String = "auto",

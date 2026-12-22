@@ -55,6 +55,8 @@ import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.components.SpecBadge
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.tvFocusHighlight
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -81,8 +83,16 @@ fun HomeScreen(
     var resumeItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var libraries by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var latestItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var focusedHeroCandidate by remember { mutableStateOf<EmbyItem?>(null) }
     var heroItem by remember { mutableStateOf<EmbyItem?>(null) }
     var clockText by remember { mutableStateOf("") }
+
+    LaunchedEffect(focusedHeroCandidate) {
+        val next = focusedHeroCandidate ?: return@LaunchedEffect
+        if (heroItem?.id == next.id) return@LaunchedEffect
+        delay(150)
+        heroItem = next
+    }
 
     BackHandler {
         showExitDialog = !showExitDialog
@@ -108,15 +118,19 @@ fun HomeScreen(
             loading = true
             errorMsg = null
             runCatching {
-                val res = embyApi.getResumeItems(session, limit = 14)
-                val views = embyApi.getViews(session)
-                val latest = embyApi.getLatestItems(session, limit = 18)
-                Triple(res, views, latest)
+                coroutineScope {
+                    val resD = async { embyApi.getResumeItems(session, limit = 14) }
+                    val viewsD = async { embyApi.getViews(session) }
+                    val latestD = async { embyApi.getLatestItems(session, limit = 18) }
+                    Triple(resD.await(), viewsD.await(), latestD.await())
+                }
             }.onSuccess { (res, views, latest) ->
                 resumeItems = res
                 libraries = views
                 latestItems = latest
-                heroItem = res.firstOrNull() ?: latest.firstOrNull() ?: heroItem
+                val initialHero = res.firstOrNull() ?: latest.firstOrNull() ?: heroItem
+                heroItem = initialHero
+                focusedHeroCandidate = initialHero
                 loading = false
             }.onFailure { err ->
                 errorMsg = err.message ?: "无法连接到 Emby 服务器"
@@ -135,53 +149,10 @@ fun HomeScreen(
             .background(LuminaColors.Bg)
     ) {
         // Upper full-bleed Hero Backdrop with smooth cinema scrim (zero blur cost on API 28)
-        Crossfade(
-            targetState = heroItem,
-            animationSpec = tween(420),
-            label = "heroBackdrop",
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(340.dp)
-        ) { target ->
-            val bgUrl = remember(target?.id, session.serverUrl) {
-                val pair = target?.primaryBackdropTarget
-                if (pair != null) {
-                    EmbyApiClient.buildImageUrl(session.serverUrl, pair.first, pair.second, "Backdrop", 1280)
-                } else null
-            }
-            Box(Modifier.fillMaxSize()) {
-                if (bgUrl != null) {
-                    AsyncImage(
-                        model = bgUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to Color(0xEE0B0E14),
-                                0.55f to Color(0x990B0E14),
-                                1f to Color(0x220B0E14)
-                            )
-                        )
-                )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x660B0E14),
-                                0.45f to Color.Transparent,
-                                1f to LuminaColors.Bg
-                            )
-                        )
-                )
-            }
-        }
+        HomeHeroBackdrop(
+            heroItem = heroItem,
+            serverUrl = session.serverUrl
+        )
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Minimalist top bar
@@ -236,44 +207,7 @@ fun HomeScreen(
                 }
             } else {
                 // Hero title & summary area
-                heroItem?.let { hero ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(0.56f)
-                            .padding(start = 44.dp, top = 8.dp, bottom = 14.dp)
-                    ) {
-                        Text(
-                            text = hero.displayTitle,
-                            color = LuminaColors.TextPrimary,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            hero.displaySubtitle?.let { SpecBadge(it, accent = true) }
-                            hero.communityRating?.takeIf { it > 0 }?.let {
-                                SpecBadge("★ %.1f".format(it))
-                            }
-                            hero.mediaBadges.take(3).forEach { SpecBadge(it) }
-                        }
-                        if (!hero.overview.isNullOrBlank()) {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = hero.overview,
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                heroItem?.let { hero -> HomeHeroInfo(hero) }
 
                 // Content rows
                 LazyColumn(
@@ -292,7 +226,7 @@ fun HomeScreen(
                                     ContinueCard(
                                         item = item,
                                         serverUrl = session.serverUrl,
-                                        onFocused = { heroItem = item },
+                                        onFocused = { focusedHeroCandidate = item },
                                         onClick = { onPlayDirect(item) }
                                     )
                                 }
@@ -329,7 +263,7 @@ fun HomeScreen(
                                     PosterCard(
                                         item = item,
                                         serverUrl = session.serverUrl,
-                                        onFocused = { heroItem = item },
+                                        onFocused = { focusedHeroCandidate = item },
                                         onClick = { onOpenDetail(item) }
                                     )
                                 }
@@ -381,6 +315,92 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private val HeroHorizScrim = Brush.horizontalGradient(
+    0f to Color(0xEE0B0E14),
+    0.55f to Color(0x990B0E14),
+    1f to Color(0x220B0E14)
+)
+private val HeroVertScrim = Brush.verticalGradient(
+    0f to Color(0x660B0E14),
+    0.45f to Color.Transparent,
+    1f to LuminaColors.Bg
+)
+
+@Composable
+private fun HomeHeroBackdrop(
+    heroItem: EmbyItem?,
+    serverUrl: String
+) {
+    Crossfade(
+        targetState = heroItem,
+        animationSpec = tween(360),
+        label = "heroBackdrop",
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(340.dp)
+    ) { target ->
+        val bgUrl = remember(target?.id, serverUrl) {
+            val pair = target?.primaryBackdropTarget
+            if (pair != null) {
+                EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280)
+            } else null
+        }
+        Box(Modifier.fillMaxSize()) {
+            if (bgUrl != null) {
+                AsyncImage(
+                    model = bgUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(Modifier.fillMaxSize().background(HeroHorizScrim))
+            Box(Modifier.fillMaxSize().background(HeroVertScrim))
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HomeHeroInfo(hero: EmbyItem) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.56f)
+            .padding(start = 44.dp, top = 8.dp, bottom = 14.dp)
+    ) {
+        Text(
+            text = hero.displayTitle,
+            color = LuminaColors.TextPrimary,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            hero.displaySubtitle?.let { SpecBadge(it, accent = true) }
+            hero.communityRating?.takeIf { it > 0 }?.let {
+                SpecBadge("★ %.1f".format(it))
+            }
+            hero.mediaBadges.take(3).forEach { SpecBadge(it) }
+        }
+        if (!hero.overview.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = hero.overview,
+                color = Color(0xFFCBD5E1),
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

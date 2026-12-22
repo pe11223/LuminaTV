@@ -10,8 +10,11 @@ import com.lumina.tv.data.emby.PlaybackStopBody
 import com.lumina.tv.data.emby.UserData
 import com.lumina.tv.data.emby.deduplicateResumeItems
 import com.lumina.tv.data.emby.formatDuration
+import com.lumina.tv.data.emby.pickInitialSeasonId
 import com.lumina.tv.data.emby.resolveSkipMarkers
 import com.lumina.tv.data.emby.secondsToTicks
+import com.lumina.tv.data.emby.sortSeriesEpisodes
+import com.lumina.tv.data.emby.sortSeriesSeasons
 import com.lumina.tv.data.emby.ticksToSeconds
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -186,5 +189,39 @@ class EmbyApiParsingTest {
         assertEquals(0.0, fallback.introStartSec ?: -1.0, 0.01)
         assertEquals(90.0, fallback.introEndSec ?: -1.0, 0.01)
         assertEquals(1340.0, fallback.creditsStartSec ?: -1.0, 0.01)
+    }
+
+    @Test
+    fun sortsMultiSeasonEpisodesWithSpecialsLastAndPicksInitialSeason() {
+        val s0 = EmbyItem(id = "s0", name = "特别篇", type = "Season", indexNumber = 0)
+        val s2 = EmbyItem(id = "s2", name = "第二季", type = "Season", indexNumber = 2)
+        val s1 = EmbyItem(id = "s1", name = "第一季", type = "Season", indexNumber = 1)
+        val sortedSeasons = sortSeriesSeasons(listOf(s0, s2, s1))
+        assertEquals(listOf("s1", "s2", "s0"), sortedSeasons.map { it.id })
+
+        val epS0E1 = EmbyItem(id = "e01", name = "OVA", type = "Episode", seasonId = "s0", parentIndexNumber = 0, indexNumber = 1)
+        val epS2E2 = EmbyItem(id = "e22", name = "S2E2", type = "Episode", seasonId = "s2", parentIndexNumber = 2, indexNumber = 2)
+        val epS1E12 = EmbyItem(id = "e112", name = "S1E12", type = "Episode", seasonId = "s1", parentIndexNumber = 1, indexNumber = 12, userData = UserData(played = true))
+        val epS2E1 = EmbyItem(
+            id = "e21",
+            name = "S2E1",
+            type = "Episode",
+            seasonId = "s2",
+            parentIndexNumber = 2,
+            indexNumber = 1,
+            userData = UserData(playbackPositionTicks = secondsToTicks(120.0), played = false)
+        )
+        val epS1E1 = EmbyItem(id = "e11", name = "S1E1", type = "Episode", seasonId = "s1", parentIndexNumber = 1, indexNumber = 1, userData = UserData(played = true))
+
+        val sortedEps = sortSeriesEpisodes(listOf(epS0E1, epS2E2, epS1E12, epS2E1, epS1E1))
+        assertEquals(listOf("e11", "e112", "e21", "e22", "e01"), sortedEps.map { it.id })
+
+        // In-progress episode in Season 2 wins over Season 1 and Specials
+        assertEquals("s2", pickInitialSeasonId(sortedSeasons, sortedEps))
+        // Explicit preferredSeasonId wins when present
+        assertEquals("s1", pickInitialSeasonId(sortedSeasons, sortedEps, preferredSeasonId = "s1"))
+        // All watched falls back to first sorted regular season (s1, not s0)
+        val allWatched = sortedEps.map { it.copy(userData = UserData(played = true)) }
+        assertEquals("s1", pickInitialSeasonId(sortedSeasons, allWatched))
     }
 }

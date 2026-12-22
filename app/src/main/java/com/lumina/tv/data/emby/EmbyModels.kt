@@ -328,3 +328,49 @@ fun resolveSkipMarkers(
         fromEmbyMarkers = hasEmby
     )
 }
+
+private fun seasonSortKey(seasonNumber: Int?): Int = when {
+    seasonNumber == null -> 9_999
+    seasonNumber <= 0 -> 10_000 + kotlin.math.abs(seasonNumber)
+    else -> seasonNumber
+}
+
+fun sortSeriesSeasons(seasons: List<EmbyItem>): List<EmbyItem> =
+    seasons.sortedWith(compareBy({ seasonSortKey(it.indexNumber) }, { it.name }))
+
+fun sortSeriesEpisodes(episodes: List<EmbyItem>): List<EmbyItem> =
+    episodes.sortedWith(
+        compareBy(
+            { seasonSortKey(it.parentIndexNumber) },
+            { it.indexNumber ?: Int.MAX_VALUE },
+            { it.name }
+        )
+    )
+
+fun pickInitialSeasonId(
+    seasons: List<EmbyItem>,
+    allEpisodes: List<EmbyItem>,
+    preferredSeasonId: String? = null
+): String? {
+    if (!preferredSeasonId.isNullOrBlank() &&
+        (seasons.any { it.id == preferredSeasonId } || allEpisodes.any { it.seasonId == preferredSeasonId })
+    ) {
+        return preferredSeasonId
+    }
+    val inProgress = allEpisodes.firstOrNull {
+        (it.userData?.playbackPositionTicks ?: 0L) > 0L &&
+            !(it.userData?.played ?: false) &&
+            !it.seasonId.isNullOrBlank()
+    }
+    if (inProgress != null) return inProgress.seasonId
+    val firstUnwatched = allEpisodes.firstOrNull {
+        !(it.userData?.played ?: false) &&
+            (it.parentIndexNumber ?: 0) >= 1 &&
+            !it.seasonId.isNullOrBlank()
+    } ?: allEpisodes.firstOrNull {
+        !(it.userData?.played ?: false) && !it.seasonId.isNullOrBlank()
+    }
+    if (firstUnwatched != null) return firstUnwatched.seasonId
+    return sortSeriesSeasons(seasons).firstOrNull()?.id
+        ?: allEpisodes.firstOrNull { !it.seasonId.isNullOrBlank() }?.seasonId
+}

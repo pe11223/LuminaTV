@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface PlayerEngine {
     val state: StateFlow<PlaybackState>
+    val progress: StateFlow<PlaybackProgress>
     fun initialize(): Boolean
     fun attachSurfaceView(surfaceView: SurfaceView)
     fun detachSurfaceView()
@@ -21,6 +22,5 @@ interface PlayerEngine {
     fun selectAudio(id: String)
     fun setSubScale(scale: Double)
     fun setSubDelay(delaySec: Double)
-    fun cycleHwDec()
     fun destroy()
 }

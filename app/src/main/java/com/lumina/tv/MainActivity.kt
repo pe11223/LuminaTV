@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity() {
                                 startSec = startSec,
                                 session = activeSession,
                                 prefs = prefs,
+                                baseOkHttp = app.baseOkHttp,
                                 embyApi = app.embyApi,
                                 store = app.serverStore,
                                 rootContainer = rootContainer,

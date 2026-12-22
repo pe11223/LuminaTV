@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,11 +43,16 @@ import coil.compose.AsyncImage
 import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.ServerSession
+import com.lumina.tv.data.emby.pickInitialSeasonId
+import com.lumina.tv.data.emby.sortSeriesEpisodes
+import com.lumina.tv.data.emby.sortSeriesSeasons
 import com.lumina.tv.data.emby.ticksToSeconds
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.SpecBadge
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.tvFocusHighlight
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -61,25 +68,50 @@ fun DetailScreen(
     var item by remember { mutableStateOf<EmbyItem?>(null) }
     var seasons by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var selectedSeasonId by remember { mutableStateOf<String?>(null) }
-    var episodes by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var allEpisodes by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var isFav by remember { mutableStateOf(false) }
+
+    val episodeCountsBySeason = remember(allEpisodes) {
+        allEpisodes.groupingBy { it.seasonId.orEmpty() }.eachCount()
+    }
+    val visibleEpisodes = remember(allEpisodes, selectedSeasonId, seasons) {
+        if (seasons.size <= 1 || selectedSeasonId.isNullOrBlank()) {
+            allEpisodes
+        } else {
+            allEpisodes.filter { it.seasonId == selectedSeasonId }
+        }
+    }
 
     LaunchedEffect(itemId) {
         runCatching {
             val detail = embyApi.getItemDetail(session, itemId)
             item = detail
             isFav = detail.userData?.isFavorite ?: false
-            if (detail.type == "Series") {
-                val sList = embyApi.getSeasons(session, detail.id)
-                seasons = sList
-                val firstSeasonId = sList.firstOrNull()?.id
-                selectedSeasonId = firstSeasonId
-                episodes = embyApi.getEpisodes(session, detail.id, firstSeasonId)
-            } else if (detail.type == "Episode" && !detail.seriesId.isNullOrBlank()) {
-                val sList = embyApi.getSeasons(session, detail.seriesId)
-                seasons = sList
-                selectedSeasonId = detail.seasonId ?: sList.firstOrNull()?.id
-                episodes = embyApi.getEpisodes(session, detail.seriesId, selectedSeasonId)
+            val targetSeriesId = when (detail.type) {
+                "Series" -> detail.id
+                "Season", "Episode" -> detail.seriesId
+                else -> null
+            }
+            val preferredSeasonId = when (detail.type) {
+                "Season" -> detail.id
+                "Episode" -> detail.seasonId
+                else -> null
+            }
+            if (!targetSeriesId.isNullOrBlank()) {
+                val (rawSeasons, rawEpisodes) = coroutineScope {
+                    val sDef = async { runCatching { embyApi.getSeasons(session, targetSeriesId) }.getOrDefault(emptyList()) }
+                    val eDef = async { embyApi.getEpisodes(session, targetSeriesId, seasonId = null) }
+                    sDef.await() to eDef.await()
+                }
+                val sortedSeasons = sortSeriesSeasons(rawSeasons)
+                val sortedEps = sortSeriesEpisodes(rawEpisodes)
+                seasons = sortedSeasons
+                allEpisodes = sortedEps
+                selectedSeasonId = pickInitialSeasonId(sortedSeasons, sortedEps, preferredSeasonId)
+            } else {
+                seasons = emptyList()
+                allEpisodes = emptyList()
+                selectedSeasonId = null
             }
         }
     }
@@ -122,10 +154,11 @@ fun DetailScreen(
                 Text("正在加载详情…", color = LuminaColors.TextSecondary)
             }
         } else {
-            val primaryPlayTarget = if (current.type == "Series") {
-                episodes.firstOrNull { (it.userData?.playbackPositionTicks ?: 0L) > 0L && !(it.userData?.played ?: false) }
-                    ?: episodes.firstOrNull { !(it.userData?.played ?: false) }
-                    ?: episodes.firstOrNull()
+            val primaryPlayTarget = if (current.type == "Series" || current.type == "Season") {
+                allEpisodes.firstOrNull { (it.userData?.playbackPositionTicks ?: 0L) > 0L && !(it.userData?.played ?: false) }
+                    ?: allEpisodes.firstOrNull { !(it.userData?.played ?: false) && (it.parentIndexNumber ?: 0) >= 1 }
+                    ?: allEpisodes.firstOrNull { !(it.userData?.played ?: false) }
+                    ?: allEpisodes.firstOrNull()
             } else current
 
             val resumeSec = ticksToSeconds(primaryPlayTarget?.userData?.playbackPositionTicks)
@@ -133,7 +166,8 @@ fun DetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 28.dp, bottom = 24.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 28.dp, bottom = 32.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -221,8 +255,8 @@ fun DetailScreen(
                     }
                 }
 
-                // Seasons & Episodes
-                if (episodes.isNotEmpty()) {
+                // Seasons & Episodes (0ms in-memory tab switching)
+                if (allEpisodes.isNotEmpty()) {
                     Spacer(Modifier.height(22.dp))
                     if (seasons.size > 1) {
                         LazyRow(
@@ -230,25 +264,21 @@ fun DetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(seasons, key = { it.id }) { s ->
+                                val baseName = s.name.ifBlank {
+                                    if (s.indexNumber == 0) "特别篇" else "第 ${s.indexNumber ?: 1} 季"
+                                }
+                                val count = episodeCountsBySeason[s.id] ?: 0
                                 LuminaButton(
-                                    text = s.name.ifBlank { "第 ${s.indexNumber ?: 1} 季" },
+                                    text = if (count > 0) "$baseName ($count)" else baseName,
                                     primary = s.id == selectedSeasonId,
-                                    onClick = {
-                                        selectedSeasonId = s.id
-                                        val sId = if (current.type == "Series") current.id else current.seriesId
-                                        if (sId != null) {
-                                            scope.launch {
-                                                episodes = embyApi.getEpisodes(session, sId, s.id)
-                                            }
-                                        }
-                                    }
+                                    onClick = { selectedSeasonId = s.id }
                                 )
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                     } else {
                         Text(
-                            text = "选集（共 ${episodes.size} 集）",
+                            text = "选集（共 ${visibleEpisodes.size} 集）",
                             color = LuminaColors.TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -260,7 +290,7 @@ fun DetailScreen(
                         contentPadding = PaddingValues(horizontal = 44.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(episodes, key = { it.id }) { ep ->
+                        items(visibleEpisodes, key = { it.id }) { ep ->
                             EpisodeCard(
                                 ep = ep,
                                 serverUrl = session.serverUrl,

@@ -20,6 +20,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -29,7 +30,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.kt.withAssSupport
@@ -54,8 +56,10 @@ import java.util.concurrent.atomic.AtomicLong
 @OptIn(UnstableApi::class)
 class ExoPlayerController(
     private val context: Context,
+    private val baseOkHttp: OkHttpClient,
     private val initialSubScale: Float,
-    private val bufferDurationSec: Int = 120
+    private val bufferDurationSec: Int = 120,
+    private val assRenderMode: String = "opengl"
 ) : PlayerEngine {
 
     private var player: ExoPlayer? = null
@@ -89,10 +93,37 @@ class ExoPlayerController(
         PlaybackState(
             engineName = "Media3",
             hwdecMode = "mediacodec-surface",
+            assRenderMode = if (assRenderMode == "canvas") "canvas" else "opengl",
             subScale = initialSubScale.toDouble()
         )
     )
     override val state: StateFlow<PlaybackState> = _state
+
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    override val progress: StateFlow<PlaybackProgress> = _progress
+
+    private val cloudSafeErrorPolicy = object : DefaultLoadErrorHandlingPolicy() {
+        override fun getMinimumLoadableRetryCount(dataType: Int): Int = 3
+
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val exc = loadErrorInfo.exception
+            val code = (exc as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            if (code == 404 || code == 410) {
+                Log.w("LuminaExo", "Non-retryable HTTP $code for .strm stream")
+                return C.TIME_UNSET
+            }
+            if (code == 403 || code == 429 || code == 503) {
+                val backoffMs = when (loadErrorInfo.errorCount) {
+                    1 -> 3_000L
+                    2 -> 6_000L
+                    else -> 12_000L
+                }
+                Log.w("LuminaExo", "Rate-limit/throttle HTTP $code, backing off ${backoffMs}ms (attempt ${loadErrorInfo.errorCount})")
+                return backoffMs
+            }
+            return (2_000L * loadErrorInfo.errorCount.coerceAtLeast(1)).coerceAtMost(8_000L)
+        }
+    }
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -102,11 +133,12 @@ class ExoPlayerController(
                 }
                 Player.STATE_READY -> {
                     val p = player ?: return
+                    val durSec = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0
+                    _progress.update { it.copy(durationSec = durSec) }
                     _state.update {
                         it.copy(
                             isReady = true,
                             isBuffering = false,
-                            durationSec = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0,
                             endedEof = false
                         )
                     }
@@ -218,11 +250,18 @@ class ExoPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             Log.e("LuminaExo", "Playback error: ${error.errorCodeName} (${error.message})")
+            val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            val msg = when (httpCode) {
+                403, 429 -> "网盘限流或风控 (HTTP $httpCode)，请稍后再试"
+                404, 410 -> "资源已失效或路径不存在 (HTTP $httpCode)"
+                503 -> "上游网盘服务繁忙 (HTTP 503)，请稍后重试"
+                else -> "Media3 播放出错: ${error.errorCodeName}"
+            }
             _state.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = "Media3 播放出错: ${error.errorCodeName}（可切到 MPV 内核重试）"
+                    errorMessage = msg
                 )
             }
         }
@@ -270,15 +309,22 @@ class ExoPlayerController(
     override fun initialize(): Boolean {
         if (player != null) return true
         return runCatching {
-            val okHttp = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
+            val mediaOkHttp = baseOkHttp.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
                 .build()
 
+            val renderType = if (assRenderMode == "canvas") {
+                AssRenderType.OVERLAY_CANVAS
+            } else {
+                AssRenderType.OVERLAY_OPEN_GL
+            }
+            Log.i("LuminaExo", "Initializing libass with renderType=$renderType")
             val handler = AssHandler(
-                AssRenderType.OVERLAY_CANVAS,
+                renderType,
                 AssHandlerConfig(glyphSize = 5000, cacheSize = 48)
             ).apply {
                 renderCallback = { render ->
@@ -287,7 +333,7 @@ class ExoPlayerController(
             }
             assHandler = handler
 
-            val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
+            val dataSourceFactory = OkHttpDataSource.Factory(mediaOkHttp)
                 .setTransferListener(speedTransferListener)
             val assSubtitleFactory = AssSubtitleParserFactory(handler)
             val subtitleFactory = ZlibUnwrappingSubtitleParserFactory(assSubtitleFactory)
@@ -295,6 +341,7 @@ class ExoPlayerController(
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setSubtitleParserFactory(subtitleFactory)
+                .setLoadErrorHandlingPolicy(cloudSafeErrorPolicy)
 
             val selector = DefaultTrackSelector(context).apply {
                 setParameters(
@@ -307,13 +354,13 @@ class ExoPlayerController(
             trackSelector = selector
 
             val maxBufferMs = bufferDurationSec.coerceIn(30, 300) * 1000
-            val minBufferMs = (maxBufferMs / 2).coerceIn(20_000, 120_000)
+            val minBufferMs = (maxBufferMs / 2).coerceIn(25_000, 60_000)
             val targetBytes = com.lumina.tv.data.store.bufferTargetBytesForDuration(bufferDurationSec)
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(minBufferMs, maxBufferMs, 1_500, 3_000)
+                .setBufferDurationsMs(minBufferMs, maxBufferMs, 2_000, 4_000)
                 .setTargetBufferBytes(targetBytes)
                 .setPrioritizeTimeOverSizeThresholds(false)
-                .setBackBuffer(15_000, true)
+                .setBackBuffer(20_000, true)
                 .build()
 
             val renderersFactory = DefaultRenderersFactory(context)
@@ -349,16 +396,14 @@ class ExoPlayerController(
                         val pos = (p.currentPosition.coerceAtLeast(0L)) / 1000.0
                         val dur = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0
                         val bufferedAhead = ((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)) / 1000.0
-                        _state.update {
-                            it.copy(
-                                positionSec = pos,
-                                durationSec = dur,
-                                networkSpeedBytesPerSec = speedBps,
-                                bufferedAheadSec = bufferedAhead
-                            )
-                        }
+                        _progress.value = PlaybackProgress(
+                            positionSec = pos,
+                            durationSec = dur,
+                            bufferedAheadSec = bufferedAhead,
+                            networkSpeedBytesPerSec = speedBps
+                        )
                     } else {
-                        _state.update { it.copy(networkSpeedBytesPerSec = speedBps) }
+                        _progress.update { it.copy(networkSpeedBytesPerSec = speedBps) }
                     }
                     delay(500)
                 }
@@ -411,16 +456,14 @@ class ExoPlayerController(
     override fun load(url: String, startPosSec: Double) {
         val p = player ?: return
         rxBytesCounter.set(0L)
+        _progress.value = PlaybackProgress(positionSec = startPosSec.coerceAtLeast(0.0))
         _state.update {
             it.copy(
                 isReady = false,
                 isBuffering = true,
                 droppedFrames = 0,
-                networkSpeedBytesPerSec = 0L,
-                bufferedAheadSec = 0.0,
                 topSubtitleLines = emptyList(),
                 subtitleLines = emptyList(),
-                positionSec = startPosSec.coerceAtLeast(0.0),
                 errorMessage = null,
                 endedEof = false
             )
@@ -508,10 +551,6 @@ class ExoPlayerController(
 
     override fun setSubDelay(delaySec: Double) {
         _state.update { it.copy(subDelaySec = delaySec.coerceIn(-10.0, 10.0)) }
-    }
-
-    override fun cycleHwDec() {
-        // Media3 always uses zero-copy MediaCodec surface on Android TV
     }
 
     override fun destroy() {

@@ -16,8 +16,7 @@ import java.util.UUID
 private val Context.dataStore by preferencesDataStore(name = "lumina_prefs")
 
 data class PlayerPreferences(
-    val playerEngine: String = "exo", // "exo" (zero-copy Media3 default) or "mpv"
-    val useHwDec: Boolean = true,
+    val assRenderMode: String = "opengl", // "opengl" (separate GL thread default) or "canvas"
     val cacheSizeMb: Int = 80,
     val bufferDurationSec: Int = 120,
     val skipIntroOutroEnabled: Boolean = false,
@@ -45,8 +44,7 @@ class ServerStore(private val context: Context) {
         val ACCESS_TOKEN = stringPreferencesKey("access_token")
         val DEVICE_ID = stringPreferencesKey("device_id")
 
-        val PLAYER_ENGINE = stringPreferencesKey("player_engine")
-        val USE_HW_DEC = booleanPreferencesKey("use_hw_dec")
+        val ASS_RENDER_MODE = stringPreferencesKey("ass_render_mode")
         val CACHE_SIZE_MB = intPreferencesKey("cache_size_mb")
         val BUFFER_DURATION_SEC = intPreferencesKey("buffer_duration_sec")
         val SKIP_INTRO_OUTRO = booleanPreferencesKey("skip_intro_outro")
@@ -86,8 +84,7 @@ class ServerStore(private val context: Context) {
 
     val playerPrefsFlow: Flow<PlayerPreferences> = context.dataStore.data.map { prefs ->
         PlayerPreferences(
-            playerEngine = prefs[Keys.PLAYER_ENGINE] ?: "exo",
-            useHwDec = prefs[Keys.USE_HW_DEC] ?: true,
+            assRenderMode = prefs[Keys.ASS_RENDER_MODE] ?: "opengl",
             cacheSizeMb = prefs[Keys.CACHE_SIZE_MB] ?: 80,
             bufferDurationSec = prefs[Keys.BUFFER_DURATION_SEC] ?: 120,
             skipIntroOutroEnabled = prefs[Keys.SKIP_INTRO_OUTRO] ?: false,
@@ -128,12 +125,8 @@ class ServerStore(private val context: Context) {
         }
     }
 
-    suspend fun updatePlayerEngine(engine: String) {
-        context.dataStore.edit { it[Keys.PLAYER_ENGINE] = if (engine == "mpv") "mpv" else "exo" }
-    }
-
-    suspend fun updateUseHwDec(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.USE_HW_DEC] = enabled }
+    suspend fun updateAssRenderMode(mode: String) {
+        context.dataStore.edit { it[Keys.ASS_RENDER_MODE] = if (mode == "canvas") "canvas" else "opengl" }
     }
 
     suspend fun updateCacheSizeMb(mb: Int) {

@@ -1,6 +1,3 @@
-# libmpv JNI callbacks (called reflectively from native libplayer.so)
--keep class dev.jdtech.mpv.** { *; }
-
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt

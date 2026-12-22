@@ -39,12 +39,30 @@ import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.tvFocusHighlight
 
+private val CardShape12 = RoundedCornerShape(12.dp)
+private val CardShape10 = RoundedCornerShape(10.dp)
+private val BadgeShape6 = RoundedCornerShape(6.dp)
+private val ContinueCardScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.55f to Color.Transparent,
+    1f to Color(0xCC06090F)
+)
+private val LibraryCardScrim = Brush.verticalGradient(
+    0f to Color(0x440B0E14),
+    1f to Color(0xCC06090F)
+)
+private val PosterCardScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.7f to Color.Transparent,
+    1f to Color(0x6606090F)
+)
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SpecBadge(text: String, accent: Boolean = false) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(BadgeShape6)
             .background(if (accent) LuminaColors.AccentSoft else Color(0x33FFFFFF))
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
@@ -82,7 +100,7 @@ fun ContinueCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+                .tvFocusHighlight(focused, CardShape12)
                 .background(LuminaColors.Surface)
                 .onFocusChanged {
                     focused = it.isFocused
@@ -99,20 +117,14 @@ fun ContinueCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            1f to Color(0xCC06090F)
-                        )
-                    )
+                    .background(ContinueCardScrim)
             )
             item.episodeBadge?.let { badge ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(BadgeShape6)
                         .background(Color(0xBB0B0E14))
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
@@ -174,7 +186,7 @@ fun LibraryCard(
         modifier = modifier
             .width(196.dp)
             .aspectRatio(16f / 9f)
-            .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+            .tvFocusHighlight(focused, CardShape12)
             .background(LuminaColors.Surface)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
@@ -188,12 +200,7 @@ fun LibraryCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0x440B0E14),
-                        1f to Color(0xCC06090F)
-                    )
-                )
+                .background(LibraryCardScrim)
         )
         Text(
             text = item.name,
@@ -229,7 +236,7 @@ fun PosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .tvFocusHighlight(focused, RoundedCornerShape(12.dp))
+                .tvFocusHighlight(focused, CardShape12)
                 .background(LuminaColors.Surface)
                 .onFocusChanged {
                     focused = it.isFocused
@@ -243,12 +250,17 @@ fun PosterCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PosterCardScrim)
+            )
             item.communityRating?.takeIf { it > 0 }?.let { rating ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(BadgeShape6)
                         .background(Color(0xBB0B0E14))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
@@ -301,7 +313,7 @@ fun LuminaButton(
         modifier = modifier
             .tvFocusHighlight(
                 focused = focused,
-                shape = RoundedCornerShape(10.dp),
+                shape = CardShape10,
                 scale = 1.06f,
                 borderWidth = 2.5.dp,
                 borderColor = if (primary) Color.White else LuminaColors.Accent
