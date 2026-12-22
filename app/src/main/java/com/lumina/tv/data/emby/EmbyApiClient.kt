@@ -28,6 +28,19 @@ class EmbyApiClient(
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    @Volatile
+    private var cachedCatalogKey: String? = null
+    @Volatile
+    private var cachedCatalogTimeMs: Long = 0L
+    @Volatile
+    private var cachedCatalogItems: List<EmbyItem> = emptyList()
+
+    fun clearSearchCatalogCache() {
+        cachedCatalogKey = null
+        cachedCatalogTimeMs = 0L
+        cachedCatalogItems = emptyList()
+    }
+
     private fun normalizeServerUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         return if (trimmed.startsWith("http://", ignoreCase = true) ||
@@ -155,6 +168,34 @@ class EmbyApiClient(
                 "&IncludeItemTypes=Movie,Series&StartIndex=$startIndex&Limit=$limit" +
                 "&SortBy=$sortBy&SortOrder=$sortOrder&Fields=Overview,Genres,UserData,ProductionYear"
         )
+
+    /**
+     * Loads the lightweight Movie/Series catalog from the local Emby server for instant
+     * client-side fuzzy & Pinyin-initial search.
+     * Note: `.strm` files and Emby metadata live locally on the host — querying the catalog
+     * causes ZERO cloud-drive traffic; only video stream playback hits the cloud drive.
+     */
+    suspend fun getSearchCatalog(
+        session: ServerSession,
+        forceRefresh: Boolean = false
+    ): List<EmbyItem> {
+        val key = "${session.serverUrl}|${session.userId}"
+        val now = System.currentTimeMillis()
+        val ttlMs = 5L * 60L * 1000L
+        if (!forceRefresh && cachedCatalogKey == key && cachedCatalogItems.isNotEmpty() && now - cachedCatalogTimeMs < ttlMs) {
+            return cachedCatalogItems
+        }
+        val items = getJson<EmbyItemsResponse>(
+            session,
+            "/emby/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                "&Limit=2000&Fields=OriginalTitle,Overview,UserData,ProductionYear" +
+                "&SortBy=SortName&SortOrder=Ascending"
+        ).items
+        cachedCatalogKey = key
+        cachedCatalogTimeMs = now
+        cachedCatalogItems = items
+        return items
+    }
 
     suspend fun searchItems(
         session: ServerSession,

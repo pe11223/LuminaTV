@@ -31,6 +31,16 @@
 | 海报出现轻微色带/偏模糊，或图片/API 偶发连接超时 | **#5 共享 `OkHttpClient` + Coil `RGB_565` / 28MB 缓存** | `LuminaApp.kt` (`baseOkHttp`、`ConnectionPool(8, 2m)`、`allowRgb565(true)`、`maxSizeBytes(28 * 1024 * 1024)`) | 若介意海报色带可设 `allowRgb565(false)`；连接复用异常可调小 `ConnectionPool` 或为 Coil/API 独立客户端 |
 | 首页切焦点背景图慢半拍，或卡片遮罩渐变异常 | **#6 首页并行加载 + 150ms Hero 防抖 + 静态画刷提升** | `HomeScreen.kt` (`focusedHeroCandidate`、`delay(150)`、`HomeHeroBackdrop`、`HomeHeroInfo`)、`MediaCards.kt` (`CardShape*`、`*Scrim`) | 调整 `HomeScreen.kt` 中的防抖 `delay(150)`；并行请求部分失败时注意单独捕获异常以免整页报错 |
 | 多季番剧显示不全、默认落到错误季、跨季无法自动连播 | **#7 多季联动与特别篇后置** | `EmbyModels.kt` (`sortSeriesSeasons`、`sortSeriesEpisodes`、`pickInitialSeasonId`)、`DetailScreen.kt`、`PlayerScreen.kt` (`OsdPanel.EPISODES`、`endedEof`) | 先确认 Emby 服务端是否把多季合并在同一 `Series` 下（若被刮削成两个独立顶层剧集需在 Emby 端合并）；再检查 `seasonId` 是否为空 |
+| 拼音首字母 / 模糊搜索无结果、生僻字或多音字未命中 | **#8 本地模糊与拼音首字母搜索** | `SearchMatcher.kt` (`pinyin4j`)、`EmbyApiClient.kt` (`getSearchCatalog`)、`SearchScreen.kt` (`SearchViewModel`) | 确认 `proguard-rules.pro` 保留了 `net.sourceforge.pinyin4j.**`；检查 Emby 目录缓存 TTL（5 分钟）；单集搜索仍走服务端 `/Items?SearchTerm=` |
+| 媒体库/搜索页进入详情返回后光标跳回左上角「返回」 | **#9 媒体库与搜索页焦点恢复** | `MediaCards.kt` (`PosterCard` `focusRequester`)、`LibraryGridScreen.kt` (`LibraryGridViewModel`)、`SearchScreen.kt` (`SearchViewModel`) | 确认 `focusRequester` 挂在 `PosterCard` 内层可点击 `Box` 上；确认返回时未触发 `loadedKey` / `lastSearchKey` 重置导致列表清空 |
+| 设置页缓存大小显示不准或清理后未刷新 | **#10 存储与缓存占用统计** | `SettingsScreen.kt` (`computeDirectorySizeBytes`、`formatStorageBytes`、`cacheRefreshTick`) | 统计目录为 `context.cacheDir` 及子目录 `image_cache`，均在 `Dispatchers.IO` 执行 |
+
+---
+
+## `.strm` 与网盘流量边界说明
+
+- **本地主机 / Emby 侧（零网盘流量）**：`.strm` 文本文件本身存放在本机设备上，Emby 的片名、原名、简介、海报、季度/集数列表及搜索目录缓存（`getSearchCatalog`）**全部从本地 Emby 读取，不会触发任何网盘请求**。
+- **网盘侧（仅播放视频流时访问）**：只有真正打开 `.strm` 指向的视频直链（及拖动进度条发起的 Range 请求）才会经由代理访问网盘。因此客户端侧的防封控重点集中在播放器请求控制（见 `#3`）。
 
 ---
 
@@ -43,6 +53,9 @@
 5. **共享 `OkHttpClient` 与 Coil 瘦身** — `LuminaApp` 提供共享 `baseOkHttp`（`ConnectionPool(8, 2m)`）给 Emby API、Coil 和 Media3；Coil 启用 `allowRgb565(true)`、固定 `28 MB` 内存缓存、`32 MB` 磁盘缓存与 `crossfade(200)`。
 6. **首页与卡片渲染优化** — `HomeScreen` 改为 `async` 并行拉取续播/媒体库/最新添加，增加 `150ms` `heroItem` 防抖并拆分 `HomeHeroBackdrop`/`HomeHeroInfo`；`MediaCards.kt` 提升静态 `Shape` 与 `Brush` 实例。
 7. **多季度剧集完整串联** — `EmbyModels.kt` 新增 `sortSeriesSeasons`、`sortSeriesEpisodes`（正片季在前、特别篇 `Season 0` 在后）与 `pickInitialSeasonId`；`DetailScreen`（支持 `Series`/`Season`/`Episode`）和 `PlayerScreen` 一次拉取全季剧集，实现 **0ms 内存切季**及播完/跳过片尾跨季连播（`S01E12 → S02E01`）。
+8. **模糊查询 + 拼音首字母搜索（零网盘请求）** — 引入 `com.belerweb:pinyin4j:2.5.1`（保留 ProGuard 规则），新增 `SearchMatcher.kt` 与 `EmbyApiClient.getSearchCatalog`（5 分钟内存缓存）；支持原名/译名精确、子串、多词、拼音首字母（含多音字与跳字子序列）、全拼、跳字模糊与 1 字容错；`SearchScreen` 本地秒出并按需合并 Emby 服务端结果（单集/未缓存项）。
+9. **媒体库与搜索页返回焦点精准恢复** — `PosterCard` 支持直接透传 `focusRequester` 至可点击内层 `Box`；`LibraryGridScreen` 与 `SearchScreen` 引入导航级 `ViewModel` 保存列表、滚动位置与 `lastClickedItemId`，从详情/播放返回时不再重新清空列表，并将光标精确恢复到原海报卡片。
+10. **设置页显示当前缓存占用** — `SettingsScreen` 在 `Dispatchers.IO` 统计总缓存（`cacheDir`）与海报缓存（`image_cache` / 上限 `32 MB`），清理图片缓存后立即刷新显示数值。
 
 ---
 

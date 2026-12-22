@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,24 +46,48 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
+import com.lumina.tv.data.emby.IndexedMediaItem
+import com.lumina.tv.data.emby.SearchMatcher
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.tvFocusHighlight
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private enum class SearchFilter(val label: String, val includeTypes: String) {
-    ALL("全部", "Movie,Series,Episode"),
-    SERIES("剧集", "Series"),
-    MOVIE("电影", "Movie"),
-    EPISODE("单集", "Episode")
+enum class SearchFilter(val label: String, val includeTypes: String, val catalogTypes: Set<String>?) {
+    ALL("全部", "Movie,Series,Episode", setOf("Movie", "Series")),
+    SERIES("剧集", "Series", setOf("Series")),
+    MOVIE("电影", "Movie", setOf("Movie")),
+    EPISODE("单集", "Episode", null)
+}
+
+class SearchViewModel : ViewModel() {
+    var query by mutableStateOf("")
+    var filter by mutableStateOf(SearchFilter.ALL)
+    var results by mutableStateOf<List<EmbyItem>>(emptyList())
+    var latestItems by mutableStateOf<List<EmbyItem>>(emptyList())
+    var indexedCatalog by mutableStateOf<List<IndexedMediaItem>>(emptyList())
+    var catalogSessionKey: String? = null
+    var lastSearchKey: String? = null
+    var searching by mutableStateOf(false)
+    var searchError by mutableStateOf<String?>(null)
+    var lastClickedItemId by mutableStateOf<String?>(null)
+    var pendingFocusRestore by mutableStateOf(false)
+    var savedScrollIndex by mutableIntStateOf(0)
+    var savedScrollOffset by mutableIntStateOf(0)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -72,89 +98,177 @@ fun SearchScreen(
     store: ServerStore,
     onOpenDetail: (EmbyItem) -> Unit,
     onPlayEpisode: (EmbyItem) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    vm: SearchViewModel = viewModel()
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val inputFocus = remember { FocusRequester() }
+    val restoreFocus = remember { FocusRequester() }
+    var restoredFocused by remember(vm.lastClickedItemId, vm.pendingFocusRestore) { mutableStateOf(false) }
     val recentSearches by store.recentSearchesFlow.collectAsState(initial = emptyList())
-
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(SearchFilter.ALL) }
-    var results by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-    var latestItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
     var inputFocused by remember { mutableStateOf(false) }
 
+    val gridState = rememberLazyGridState(
+        initialFirstVisibleItemIndex = vm.savedScrollIndex,
+        initialFirstVisibleItemScrollOffset = vm.savedScrollOffset
+    )
+
+    LaunchedEffect(session.serverUrl, session.userId) {
+        val key = "${session.serverUrl}|${session.userId}"
+        if (vm.catalogSessionKey != key) {
+            coroutineScope {
+                val latestDef = async {
+                    runCatching { embyApi.getLatestItems(session, limit = 15) }.getOrDefault(emptyList())
+                }
+                val catalogDef = async {
+                    runCatching { embyApi.getSearchCatalog(session) }.getOrDefault(emptyList())
+                }
+                val latest = latestDef.await()
+                val rawCatalog = catalogDef.await()
+                if (latest.isNotEmpty()) vm.latestItems = latest
+                if (rawCatalog.isNotEmpty()) {
+                    vm.indexedCatalog = withContext(Dispatchers.Default) {
+                        SearchMatcher.indexCatalog(rawCatalog)
+                    }
+                    vm.catalogSessionKey = key
+                    vm.lastSearchKey = null
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
-        runCatching {
-            embyApi.getLatestItems(session, limit = 15)
-        }.onSuccess { latestItems = it }
-        delay(80)
-        runCatching { inputFocus.requestFocus() }
+        if (!vm.pendingFocusRestore && vm.query.isBlank()) {
+            delay(80)
+            runCatching { inputFocus.requestFocus() }
+        }
+    }
+
+    suspend fun runHybridSearch(trimmed: String, activeFilter: SearchFilter, saveHistory: Boolean) {
+        val searchKey = "$trimmed|${activeFilter.name}|${vm.indexedCatalog.size}"
+        vm.searching = true
+        vm.searchError = null
+
+        val localHits = if (activeFilter.catalogTypes != null && vm.indexedCatalog.isNotEmpty()) {
+            withContext(Dispatchers.Default) {
+                SearchMatcher.search(
+                    catalog = vm.indexedCatalog,
+                    rawQuery = trimmed,
+                    allowedTypes = activeFilter.catalogTypes,
+                    limit = 36
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        // Show local fuzzy/Pinyin hits immediately without waiting on network
+        if (localHits.isNotEmpty()) {
+            vm.results = localHits
+        }
+
+        val shouldQueryServer = activeFilter == SearchFilter.EPISODE ||
+            activeFilter == SearchFilter.ALL ||
+            localHits.isEmpty()
+
+        if (shouldQueryServer) {
+            val remoteResult = runCatching {
+                embyApi.searchItems(
+                    session = session,
+                    query = trimmed,
+                    includeTypes = activeFilter.includeTypes,
+                    limit = 36
+                )
+            }
+            remoteResult.onSuccess { remoteHits ->
+                val merged = LinkedHashMap<String, EmbyItem>(localHits.size + remoteHits.size)
+                for (item in localHits) merged[item.id] = item
+                for (item in remoteHits) merged.putIfAbsent(item.id, item)
+                vm.results = merged.values.take(48)
+                vm.lastSearchKey = searchKey
+                if (saveHistory) store.addRecentSearch(trimmed)
+            }.onFailure { err ->
+                if (localHits.isEmpty()) {
+                    vm.searchError = err.message ?: "搜索失败"
+                } else {
+                    vm.lastSearchKey = searchKey
+                    if (saveHistory) store.addRecentSearch(trimmed)
+                }
+            }
+        } else {
+            vm.results = localHits
+            vm.lastSearchKey = searchKey
+            if (saveHistory) store.addRecentSearch(trimmed)
+        }
+        vm.searching = false
     }
 
     fun executeSearchNow(term: String, saveHistory: Boolean) {
         val trimmed = term.trim()
         if (trimmed.isEmpty()) {
-            results = emptyList()
-            searchError = null
-            searching = false
+            vm.results = emptyList()
+            vm.searchError = null
+            vm.searching = false
+            vm.lastSearchKey = null
             return
         }
         scope.launch {
-            searching = true
-            searchError = null
-            runCatching {
-                embyApi.searchItems(
-                    session = session,
-                    query = trimmed,
-                    includeTypes = filter.includeTypes,
-                    limit = 36
-                )
-            }.onSuccess { list ->
-                results = list
-                if (saveHistory) {
-                    store.addRecentSearch(trimmed)
-                }
-            }.onFailure { err ->
-                searchError = err.message ?: "搜索失败"
-            }
-            searching = false
+            runHybridSearch(trimmed, vm.filter, saveHistory)
         }
     }
 
-    // 350ms debounced instant search
-    LaunchedEffect(query, filter) {
-        val trimmed = query.trim()
+    // 150ms debounced instant search (local fuzzy/Pinyin runs in <5ms)
+    LaunchedEffect(vm.query, vm.filter, vm.indexedCatalog.size) {
+        val trimmed = vm.query.trim()
         if (trimmed.isEmpty()) {
-            results = emptyList()
-            searchError = null
-            searching = false
+            vm.results = emptyList()
+            vm.searchError = null
+            vm.searching = false
+            vm.lastSearchKey = null
             return@LaunchedEffect
         }
-        delay(350)
-        searching = true
-        searchError = null
-        runCatching {
-            embyApi.searchItems(
-                session = session,
-                query = trimmed,
-                includeTypes = filter.includeTypes,
-                limit = 36
-            )
-        }.onSuccess { list ->
-            results = list
-        }.onFailure { err ->
-            searchError = err.message ?: "搜索失败"
+        val key = "$trimmed|${vm.filter.name}|${vm.indexedCatalog.size}"
+        if (vm.lastSearchKey == key && vm.results.isNotEmpty()) {
+            return@LaunchedEffect
         }
-        searching = false
+        delay(150)
+        runHybridSearch(trimmed, vm.filter, saveHistory = false)
+    }
+
+    val activeItems = if (vm.query.isBlank()) vm.latestItems else vm.results
+    LaunchedEffect(vm.pendingFocusRestore, activeItems.size, vm.query) {
+        if (!vm.pendingFocusRestore) return@LaunchedEffect
+        val targetId = vm.lastClickedItemId ?: run {
+            vm.pendingFocusRestore = false
+            return@LaunchedEffect
+        }
+        val idx = activeItems.indexOfFirst { it.id == targetId }
+        if (idx < 0) return@LaunchedEffect
+
+        delay(50)
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.key == targetId }) {
+            gridState.scrollToItem(idx)
+            delay(40)
+        }
+        repeat(12) {
+            if (restoredFocused) {
+                vm.pendingFocusRestore = false
+                return@LaunchedEffect
+            }
+            runCatching { restoreFocus.requestFocus() }
+            delay(40)
+        }
+        vm.pendingFocusRestore = false
     }
 
     fun onItemClicked(item: EmbyItem) {
-        if (query.isNotBlank()) {
-            scope.launch { store.addRecentSearch(query.trim()) }
+        vm.lastClickedItemId = item.id
+        vm.pendingFocusRestore = true
+        vm.savedScrollIndex = gridState.firstVisibleItemIndex
+        vm.savedScrollOffset = gridState.firstVisibleItemScrollOffset
+        if (vm.query.isNotBlank()) {
+            scope.launch { store.addRecentSearch(vm.query.trim()) }
         }
         if (item.type == "Episode") {
             onPlayEpisode(item)
@@ -191,8 +305,13 @@ fun SearchScreen(
                 SearchFilter.entries.forEach { f ->
                     LuminaButton(
                         text = f.label,
-                        primary = f == filter,
-                        onClick = { filter = f }
+                        primary = f == vm.filter,
+                        onClick = {
+                            if (vm.filter != f) {
+                                vm.filter = f
+                                vm.lastSearchKey = null
+                            }
+                        }
                     )
                 }
             }
@@ -207,13 +326,13 @@ fun SearchScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                value = vm.query,
+                onValueChange = { vm.query = it },
                 singleLine = true,
                 textStyle = TextStyle(color = LuminaColors.TextPrimary, fontSize = 16.sp),
                 placeholder = {
                     Text(
-                        text = "输入片名、番剧名或关键词…",
+                        text = "输入片名、模糊词或拼音首字母（如 bj / clks）…",
                         color = LuminaColors.TextMuted,
                         fontSize = 15.sp
                     )
@@ -222,7 +341,7 @@ fun SearchScreen(
                 keyboardActions = KeyboardActions(
                     onSearch = {
                         keyboard?.hide()
-                        executeSearchNow(query, saveHistory = true)
+                        executeSearchNow(vm.query, saveHistory = true)
                     }
                 ),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -252,16 +371,19 @@ fun SearchScreen(
                 primary = true,
                 onClick = {
                     keyboard?.hide()
-                    executeSearchNow(query, saveHistory = true)
+                    executeSearchNow(vm.query, saveHistory = true)
                 }
             )
-            if (query.isNotEmpty()) {
+            if (vm.query.isNotEmpty()) {
                 LuminaButton(
                     text = "清空",
                     onClick = {
-                        query = ""
-                        results = emptyList()
-                        searchError = null
+                        vm.query = ""
+                        vm.results = emptyList()
+                        vm.searchError = null
+                        vm.lastSearchKey = null
+                        vm.lastClickedItemId = null
+                        vm.pendingFocusRestore = false
                         runCatching { inputFocus.requestFocus() }
                     }
                 )
@@ -270,7 +392,7 @@ fun SearchScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        if (query.isBlank()) {
+        if (vm.query.isBlank()) {
             if (recentSearches.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -295,7 +417,7 @@ fun SearchScreen(
                         HistoryChip(
                             text = term,
                             onClick = {
-                                query = term
+                                vm.query = term
                                 executeSearchNow(term, saveHistory = true)
                             }
                         )
@@ -312,54 +434,64 @@ fun SearchScreen(
             )
             Spacer(Modifier.height(10.dp))
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(5),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(bottom = 24.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(latestItems, key = { it.id }) { item ->
+                items(vm.latestItems, key = { it.id }) { item ->
                     PosterCard(
                         item = item,
                         serverUrl = session.serverUrl,
+                        focusRequester = if (item.id == vm.lastClickedItemId) restoreFocus else null,
+                        onFocused = {
+                            if (item.id == vm.lastClickedItemId) restoredFocused = true
+                        },
                         onClick = { onItemClicked(item) }
                     )
                 }
             }
         } else {
             val statusText = when {
-                searching -> "正在搜索…"
-                searchError != null -> "搜索出错：$searchError"
-                results.isEmpty() -> "未找到匹配内容"
-                else -> "找到 ${results.size} 条结果"
+                vm.searching && vm.results.isEmpty() -> "正在搜索…"
+                vm.searchError != null -> "搜索出错：${vm.searchError}"
+                vm.results.isEmpty() -> "未找到匹配内容"
+                else -> "找到 ${vm.results.size} 条结果"
             }
             Text(
                 text = statusText,
-                color = if (searchError != null) LuminaColors.Danger else LuminaColors.TextSecondary,
+                color = if (vm.searchError != null) LuminaColors.Danger else LuminaColors.TextSecondary,
                 fontSize = 13.sp
             )
             Spacer(Modifier.height(10.dp))
 
-            if (results.isEmpty() && !searching) {
+            if (vm.results.isEmpty() && !vm.searching) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (searchError != null) searchError.orEmpty() else "换个关键词试试吧",
+                        text = if (vm.searchError != null) vm.searchError.orEmpty() else "试试模糊关键词或拼音首字母吧",
                         color = LuminaColors.TextMuted,
                         fontSize = 15.sp
                     )
                 }
             } else {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(5),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(results, key = { it.id }) { item ->
+                    items(vm.results, key = { it.id }) { item ->
                         PosterCard(
                             item = item,
                             serverUrl = session.serverUrl,
+                            focusRequester = if (item.id == vm.lastClickedItemId) restoreFocus else null,
+                            onFocused = {
+                                if (item.id == vm.lastClickedItemId) restoredFocused = true
+                            },
                             onClick = { onItemClicked(item) }
                         )
                     }

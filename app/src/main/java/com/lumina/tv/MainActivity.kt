@@ -83,7 +83,14 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 } else {
-                    NavHost(navController = nav, startDestination = "home") {
+                    NavHost(
+                        navController = nav,
+                        startDestination = "home",
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                        popEnterTransition = { EnterTransition.None },
+                        popExitTransition = { ExitTransition.None }
+                    ) {
                         composable("home") {
                             HomeScreen(
                                 session = activeSession,
@@ -162,11 +169,7 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(
                                 navArgument("id") { type = NavType.StringType },
                                 navArgument("startSec") { type = NavType.LongType }
-                            ),
-                            enterTransition = { EnterTransition.None },
-                            exitTransition = { ExitTransition.None },
-                            popEnterTransition = { EnterTransition.None },
-                            popExitTransition = { ExitTransition.None }
+                            )
                         ) { entry ->
                             val itemId = entry.arguments?.getString("id") ?: return@composable
                             val startSec = (entry.arguments?.getLong("startSec") ?: 0L).toDouble()

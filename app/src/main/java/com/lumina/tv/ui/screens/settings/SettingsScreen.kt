@@ -14,7 +14,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,7 +37,31 @@ import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.theme.LuminaColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+fun computeDirectorySizeBytes(dir: File?): Long {
+    if (dir == null || !dir.exists()) return 0L
+    if (dir.isFile) return dir.length()
+    var total = 0L
+    dir.walkTopDown().forEach { f ->
+        if (f.isFile) total += f.length()
+    }
+    return total
+}
+
+fun formatStorageBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+        safe >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+        safe >= 1024L -> "${safe / 1024L} KB"
+        else -> "0 KB"
+    }
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -48,11 +75,24 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cacheHint by remember { mutableStateOf("") }
-    val freeMb = remember(cacheHint) {
-        runCatching {
-            val s = StatFs(context.filesDir.absolutePath)
-            s.availableBytes / (1024L * 1024L)
-        }.getOrDefault(0L)
+    var cacheRefreshTick by remember { mutableIntStateOf(0) }
+    var imageCacheBytes by remember { mutableLongStateOf(0L) }
+    var totalCacheBytes by remember { mutableLongStateOf(0L) }
+    var freeMb by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(cacheRefreshTick) {
+        val (imgBytes, allBytes, availMb) = withContext(Dispatchers.IO) {
+            val imgDir = File(context.cacheDir, "image_cache")
+            val img = computeDirectorySizeBytes(imgDir)
+            val all = computeDirectorySizeBytes(context.cacheDir)
+            val avail = runCatching {
+                StatFs(context.filesDir.absolutePath).availableBytes / (1024L * 1024L)
+            }.getOrDefault(0L)
+            Triple(img, all, avail)
+        }
+        imageCacheBytes = imgBytes
+        totalCacheBytes = allBytes
+        freeMb = availMb
     }
 
     Column(
@@ -195,19 +235,32 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("当前可用空间：${freeMb} MB", color = LuminaColors.TextPrimary, fontSize = 15.sp)
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
                     Text(
-                        cacheHint.ifBlank { "海报缓存硬上限 32 MB，防止撑爆电视存储" },
+                        "当前缓存占用：${formatStorageBytes(totalCacheBytes)}（海报缓存 ${formatStorageBytes(imageCacheBytes)} / 上限 32 MB）",
+                        color = LuminaColors.TextPrimary,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        "电视可用空间：${freeMb} MB" + if (cacheHint.isNotBlank()) " · $cacheHint" else "",
                         color = LuminaColors.TextSecondary,
                         fontSize = 12.sp
                     )
                 }
                 LuminaButton("清理图片缓存", onClick = {
-                    @Suppress("OPT_IN_USAGE")
-                    Coil.imageLoader(context).diskCache?.clear()
-                    Coil.imageLoader(context).memoryCache?.clear()
-                    cacheHint = "已清理图片缓存"
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            @Suppress("OPT_IN_USAGE")
+                            Coil.imageLoader(context).diskCache?.clear()
+                            Coil.imageLoader(context).memoryCache?.clear()
+                            val imgDir = File(context.cacheDir, "image_cache")
+                            if (imgDir.exists()) {
+                                imgDir.deleteRecursively()
+                            }
+                        }
+                        cacheHint = "已清理图片缓存"
+                        cacheRefreshTick++
+                    }
                 })
             }
         }

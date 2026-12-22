@@ -15,6 +15,7 @@ coil = "2.7.0"
 zxing = "3.5.3"
 media3 = "1.9.2"
 assMedia = "0.5.1"
+pinyin4j = "2.5.1"
 junit = "4.13.2"
 
 [libraries]
@@ -49,6 +50,7 @@ androidx-media3-extractor = { group = "androidx.media3", name = "media3-extracto
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 ass-media = { group = "io.github.peerless2012", name = "ass-media", version.ref = "assMedia" }
 ass-kt = { group = "io.github.peerless2012", name = "ass-kt", version.ref = "assMedia" }
+pinyin4j = { group = "com.belerweb", name = "pinyin4j", version.ref = "pinyin4j" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

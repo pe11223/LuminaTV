@@ -48,6 +48,7 @@ data class EmbyItemsResponse(
 data class EmbyItem(
     @SerialName("Id") val id: String,
     @SerialName("Name") val name: String = "",
+    @SerialName("OriginalTitle") val originalTitle: String? = null,
     @SerialName("Type") val type: String = "",
     @SerialName("Overview") val overview: String? = null,
     @SerialName("ProductionYear") val productionYear: Int? = null,

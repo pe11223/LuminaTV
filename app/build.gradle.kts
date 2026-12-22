@@ -105,6 +105,7 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.ass.media)
     implementation(libs.ass.kt)
+    implementation(libs.pinyin4j)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
