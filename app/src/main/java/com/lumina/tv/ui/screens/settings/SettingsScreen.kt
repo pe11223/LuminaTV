@@ -104,7 +104,7 @@ fun SettingsScreen(
                 Column {
                     Text("默认播放内核", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        if (prefs.playerEngine == "exo") "Media3 零拷贝硬解（流畅不卡 + 内置 MKV zlib 字幕解压）"
+                        if (prefs.playerEngine == "exo") "Media3 零拷贝硬解 + libass 原生特效字幕"
                         else "libmpv（支持复杂特效 ASS 字幕）",
                         color = LuminaColors.TextSecondary,
                         fontSize = 12.sp
@@ -145,13 +145,17 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("局域网缓冲上限（${prefs.cacheSizeMb} MiB）", color = LuminaColors.TextPrimary, fontSize = 15.sp)
+                Column {
+                    val capMb = com.lumina.tv.data.store.bufferTargetBytesForDuration(prefs.bufferDurationSec) / (1024 * 1024)
+                    Text("预缓冲时长（${prefs.bufferDurationSec} 秒）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("纯内存环形缓冲，不占电视存储 · 内存上限 ${capMb} MiB（含 15s 回退缓冲）", color = LuminaColors.TextSecondary, fontSize = 12.sp)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(32, 48, 64).forEach { mb ->
+                    listOf(60, 120, 180, 300).forEach { sec ->
                         LuminaButton(
-                            text = "${mb}M",
-                            primary = prefs.cacheSizeMb == mb,
-                            onClick = { scope.launch { store.updateCacheSizeMb(mb) } }
+                            text = "${sec}秒",
+                            primary = prefs.bufferDurationSec == sec,
+                            onClick = { scope.launch { store.updateBufferDurationSec(sec) } }
                         )
                     }
                 }

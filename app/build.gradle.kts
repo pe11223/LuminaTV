@@ -65,6 +65,9 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            pickFirsts += "lib/*/libc++_shared.so"
+        }
     }
 
     testOptions {
@@ -101,6 +104,8 @@ dependencies {
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.extractor)
     implementation(libs.androidx.media3.common)
+    implementation(libs.ass.media)
+    implementation(libs.ass.kt)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

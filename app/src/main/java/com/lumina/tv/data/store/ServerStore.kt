@@ -18,11 +18,19 @@ private val Context.dataStore by preferencesDataStore(name = "lumina_prefs")
 data class PlayerPreferences(
     val playerEngine: String = "exo", // "exo" (zero-copy Media3 default) or "mpv"
     val useHwDec: Boolean = true,
-    val cacheSizeMb: Int = 48,
+    val cacheSizeMb: Int = 80,
+    val bufferDurationSec: Int = 120,
     val subScale: Float = 1.0f,
     val defaultSubLang: String = "chi,zh,chs,sc,zho,cht,tc",
     val defaultAudioLang: String = "jpn,ja,chi,zh"
 )
+
+fun bufferTargetBytesForDuration(durationSec: Int): Int = when {
+    durationSec <= 60 -> 48 * 1024 * 1024
+    durationSec <= 120 -> 80 * 1024 * 1024
+    durationSec <= 180 -> 112 * 1024 * 1024
+    else -> 144 * 1024 * 1024
+}
 
 class ServerStore(private val context: Context) {
 
@@ -37,9 +45,19 @@ class ServerStore(private val context: Context) {
         val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         val USE_HW_DEC = booleanPreferencesKey("use_hw_dec")
         val CACHE_SIZE_MB = intPreferencesKey("cache_size_mb")
+        val BUFFER_DURATION_SEC = intPreferencesKey("buffer_duration_sec")
         val SUB_SCALE = floatPreferencesKey("sub_scale")
         val DEFAULT_SUB_LANG = stringPreferencesKey("default_sub_lang")
         val DEFAULT_AUDIO_LANG = stringPreferencesKey("default_audio_lang")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+    }
+
+    val recentSearchesFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[Keys.RECENT_SEARCHES]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
     }
 
     val sessionFlow: Flow<ServerSession?> = context.dataStore.data.map { prefs ->
@@ -64,7 +82,8 @@ class ServerStore(private val context: Context) {
         PlayerPreferences(
             playerEngine = prefs[Keys.PLAYER_ENGINE] ?: "exo",
             useHwDec = prefs[Keys.USE_HW_DEC] ?: true,
-            cacheSizeMb = prefs[Keys.CACHE_SIZE_MB] ?: 48,
+            cacheSizeMb = prefs[Keys.CACHE_SIZE_MB] ?: 80,
+            bufferDurationSec = prefs[Keys.BUFFER_DURATION_SEC] ?: 120,
             subScale = prefs[Keys.SUB_SCALE] ?: 1.0f,
             defaultSubLang = prefs[Keys.DEFAULT_SUB_LANG] ?: "chi,zh,chs,sc,zho,cht,tc",
             defaultAudioLang = prefs[Keys.DEFAULT_AUDIO_LANG] ?: "jpn,ja,chi,zh"
@@ -109,10 +128,36 @@ class ServerStore(private val context: Context) {
     }
 
     suspend fun updateCacheSizeMb(mb: Int) {
-        context.dataStore.edit { it[Keys.CACHE_SIZE_MB] = mb.coerceIn(16, 96) }
+        context.dataStore.edit { it[Keys.CACHE_SIZE_MB] = mb.coerceIn(32, 160) }
+    }
+
+    suspend fun updateBufferDurationSec(sec: Int) {
+        val clamped = sec.coerceIn(30, 300)
+        val capMb = bufferTargetBytesForDuration(clamped) / (1024 * 1024)
+        context.dataStore.edit {
+            it[Keys.BUFFER_DURATION_SEC] = clamped
+            it[Keys.CACHE_SIZE_MB] = capMb
+        }
     }
 
     suspend fun updateSubScale(scale: Float) {
         context.dataStore.edit { it[Keys.SUB_SCALE] = scale.coerceIn(0.6f, 1.8f) }
+    }
+
+    suspend fun addRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_SEARCHES]
+                ?.split('\n')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(trimmed, ignoreCase = true) }
+                .orEmpty()
+            prefs[Keys.RECENT_SEARCHES] = (listOf(trimmed) + current).take(8).joinToString("\n")
+        }
+    }
+
+    suspend fun clearRecentSearches() {
+        context.dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
     }
 }

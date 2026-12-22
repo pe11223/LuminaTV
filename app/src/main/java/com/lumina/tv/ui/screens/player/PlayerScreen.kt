@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,7 +84,7 @@ import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class OsdPanel { NONE, SUBTITLE, AUDIO, SPEED, INFO }
+private enum class OsdPanel { NONE, EPISODES, SUBTITLE, AUDIO, SPEED, INFO }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -93,6 +96,7 @@ fun PlayerScreen(
     embyApi: EmbyApiClient,
     rootContainer: FrameLayout,
     videoSurfaceHost: FrameLayout,
+    subtitleOverlayHost: FrameLayout,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
@@ -102,10 +106,13 @@ fun PlayerScreen(
     val panelFocus = remember { FocusRequester() }
     val errorFocus = remember { FocusRequester() }
 
+    var currentItemId by remember(itemId) { mutableStateOf(itemId) }
     var activeEngine by remember { mutableStateOf(if (prefs.playerEngine == "mpv") "mpv" else "exo") }
     var resumePosSec by remember { mutableDoubleStateOf(startSec) }
     var streamUrl by remember { mutableStateOf<String?>(null) }
     var item by remember { mutableStateOf<EmbyItem?>(null) }
+    var seriesEpisodes by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var loadedSeriesKey by remember { mutableStateOf<String?>(null) }
     var mediaSourceId by remember { mutableStateOf<String?>(null) }
     var playSessionId by remember(itemId) { mutableStateOf(java.util.UUID.randomUUID().toString().replace("-", "")) }
     var stoppedReported by remember(itemId) { mutableStateOf(false) }
@@ -118,12 +125,14 @@ fun PlayerScreen(
                 cacheSizeMb = prefs.cacheSizeMb,
                 defaultSubLang = prefs.defaultSubLang,
                 defaultAudioLang = prefs.defaultAudioLang,
-                initialSubScale = prefs.subScale
+                initialSubScale = prefs.subScale,
+                bufferDurationSec = prefs.bufferDurationSec
             )
         } else {
             ExoPlayerController(
                 context = context,
-                initialSubScale = prefs.subScale
+                initialSubScale = prefs.subScale,
+                bufferDurationSec = prefs.bufferDurationSec
             )
         }
     }
@@ -149,13 +158,39 @@ fun PlayerScreen(
 
     fun exitPlayer() {
         stoppedReported = true
+        val idToReport = currentItemId
         val pos = controller.state.value.positionSec
         val msId = mediaSourceId
         val psId = playSessionId
         scope.launch {
-            embyApi.reportPlaybackStopped(session, itemId, msId, psId, pos)
+            embyApi.reportPlaybackStopped(session, idToReport, msId, psId, pos)
             onExit()
         }
+    }
+
+    fun switchEpisode(target: EmbyItem) {
+        if (target.id == currentItemId) {
+            activePanel = OsdPanel.NONE
+            return
+        }
+        val prevId = currentItemId
+        val prevPos = controller.state.value.positionSec
+        val prevMsId = mediaSourceId
+        val prevPsId = playSessionId
+        kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+        ).launch {
+            embyApi.reportPlaybackStopped(session, prevId, prevMsId, prevPsId, prevPos)
+        }
+        activePanel = OsdPanel.NONE
+        stoppedReported = false
+        playSessionId = java.util.UUID.randomUUID().toString().replace("-", "")
+        mediaSourceId = null
+        streamUrl = null
+        resumePosSec = if (target.userData?.played == true) 0.0
+            else com.lumina.tv.data.emby.ticksToSeconds(target.userData?.playbackPositionTicks)
+        currentItemId = target.id
+        touchOsd()
     }
 
     BackHandler {
@@ -174,21 +209,25 @@ fun PlayerScreen(
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
         rootContainer.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         videoSurfaceHost.visibility = View.VISIBLE
+        subtitleOverlayHost.visibility = View.VISIBLE
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            subtitleOverlayHost.removeAllViews()
+            subtitleOverlayHost.visibility = View.GONE
             videoSurfaceHost.removeAllViews()
             videoSurfaceHost.visibility = View.GONE
             rootContainer.setBackgroundColor(0xFF0B0E14.toInt())
             window?.setBackgroundDrawable(prevWindowBg)
             if (!stoppedReported) {
                 stoppedReported = true
+                val idToReport = currentItemId
                 val pos = controller.state.value.positionSec
                 val msId = mediaSourceId
                 val psId = playSessionId
                 kotlinx.coroutines.CoroutineScope(
                     kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
                 ).launch {
-                    embyApi.reportPlaybackStopped(session, itemId, msId, psId, pos)
+                    embyApi.reportPlaybackStopped(session, idToReport, msId, psId, pos)
                 }
             }
         }
@@ -210,21 +249,37 @@ fun PlayerScreen(
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         controller.attachSurfaceView(surfaceView)
+        controller.attachSubtitleContainer(subtitleOverlayHost)
         onDispose {
             val pos = controller.state.value.positionSec
             if (pos > 1.0) resumePosSec = pos
+            controller.detachSubtitleContainer()
             controller.detachSurfaceView()
             videoSurfaceHost.removeAllViews()
             controller.destroy()
         }
     }
 
-    // Fetch metadata & direct stream URL once per item
-    LaunchedEffect(itemId) {
+    // Fetch metadata, sibling episodes & direct stream URL whenever current item changes
+    LaunchedEffect(currentItemId) {
         runCatching {
-            val detail = embyApi.getItemDetail(session, itemId)
+            val detail = embyApi.getItemDetail(session, currentItemId)
             item = detail
-            val playInfo = runCatching { embyApi.getPlaybackInfo(session, itemId) }.getOrNull()
+            if (detail.type == "Episode" && !detail.seriesId.isNullOrBlank()) {
+                val key = "${detail.seriesId}:${detail.seasonId.orEmpty()}"
+                if (loadedSeriesKey != key) {
+                    runCatching {
+                        embyApi.getEpisodes(session, detail.seriesId, detail.seasonId)
+                    }.onSuccess { eps ->
+                        seriesEpisodes = eps
+                        loadedSeriesKey = key
+                    }
+                }
+            } else if (detail.type != "Episode") {
+                seriesEpisodes = emptyList()
+                loadedSeriesKey = null
+            }
+            val playInfo = runCatching { embyApi.getPlaybackInfo(session, currentItemId) }.getOrNull()
             val msId = playInfo?.mediaSources?.firstOrNull()?.id
                 ?: detail.mediaSources.firstOrNull()?.id
             val psId = playInfo?.playSessionId?.takeIf { it.isNotBlank() } ?: playSessionId
@@ -232,13 +287,13 @@ fun PlayerScreen(
             playSessionId = psId
             val url = EmbyApiClient.buildDirectStreamUrl(
                 serverUrl = session.serverUrl,
-                itemId = itemId,
+                itemId = currentItemId,
                 mediaSourceId = msId,
                 apiKey = session.accessToken,
                 playSessionId = psId
             )
             streamUrl = url
-            embyApi.reportPlaybackStart(session, itemId, msId, psId, startSec)
+            embyApi.reportPlaybackStart(session, currentItemId, msId, psId, resumePosSec)
         }
     }
 
@@ -249,12 +304,12 @@ fun PlayerScreen(
     }
 
     // Immediately sync pause/unpause state and initial ready state to Emby
-    LaunchedEffect(itemId, mediaSourceId, playSessionId, playState.isReady, playState.isPlaying) {
+    LaunchedEffect(currentItemId, mediaSourceId, playSessionId, playState.isReady, playState.isPlaying) {
         if (playState.isReady && playState.durationSec > 0.0) {
             val isPaused = !playState.isPlaying
             embyApi.reportPlaybackProgress(
                 session = session,
-                itemId = itemId,
+                itemId = currentItemId,
                 mediaSourceId = mediaSourceId,
                 playSessionId = playSessionId,
                 posSec = playState.positionSec,
@@ -265,14 +320,14 @@ fun PlayerScreen(
     }
 
     // Report playback progress to Emby every 10 seconds
-    LaunchedEffect(itemId, mediaSourceId, playSessionId, controller) {
+    LaunchedEffect(currentItemId, mediaSourceId, playSessionId, controller) {
         while (true) {
             delay(10_000)
             val s = controller.state.value
             if (s.isReady && s.durationSec > 0.0) {
                 embyApi.reportPlaybackProgress(
                     session = session,
-                    itemId = itemId,
+                    itemId = currentItemId,
                     mediaSourceId = mediaSourceId,
                     playSessionId = playSessionId,
                     posSec = s.positionSec,
@@ -551,6 +606,11 @@ fun PlayerScreen(
                     val progress = if (playState.durationSec > 0.0) {
                         (playState.positionSec / playState.durationSec).toFloat().coerceIn(0f, 1f)
                     } else 0f
+                    val bufferedProgress = if (playState.durationSec > 0.0) {
+                        ((playState.positionSec + playState.bufferedAheadSec) / playState.durationSec)
+                            .toFloat()
+                            .coerceIn(progress, 1f)
+                    } else progress
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -567,6 +627,12 @@ fun PlayerScreen(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .fillMaxWidth(bufferedProgress)
+                                    .height(5.dp)
+                                    .background(Color(0x5538BDF8))
+                            )
+                            Box(
+                                modifier = Modifier
                                     .fillMaxWidth(progress)
                                     .height(5.dp)
                                     .background(LuminaColors.Accent)
@@ -575,21 +641,32 @@ fun PlayerScreen(
                         Text(formatDuration(playState.durationSec), color = LuminaColors.TextSecondary, fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LuminaButton(
-                            text = if (playState.isPlaying) "暂停" else "播放",
-                            primary = true,
-                            enabled = bottomEnabled,
-                            modifier = Modifier.focusRequester(playBtnFocus),
-                            onClick = { controller.togglePause(); touchOsd() }
-                        )
-                        LuminaButton("快退 30s", enabled = bottomEnabled, onClick = { controller.seekRelative(-30.0); touchOsd() })
-                        LuminaButton("快进 30s", enabled = bottomEnabled, onClick = { controller.seekRelative(30.0); touchOsd() })
-                        LuminaButton("字幕 (${playState.subtitleTracks.size})", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() })
-                        LuminaButton("音轨 (${playState.audioTracks.size})", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.AUDIO; touchOsd() })
-                        LuminaButton("倍速 ${playState.speed}x", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.SPEED; touchOsd() })
-                        LuminaButton("内核: ${playState.engineName}", enabled = bottomEnabled, onClick = { switchEngine() })
-                        LuminaButton("信息", enabled = bottomEnabled, onClick = { activePanel = OsdPanel.INFO; touchOsd() })
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        item {
+                            LuminaButton(
+                                text = if (playState.isPlaying) "暂停" else "播放",
+                                primary = true,
+                                enabled = bottomEnabled,
+                                compact = true,
+                                modifier = Modifier.focusRequester(playBtnFocus),
+                                onClick = { controller.togglePause(); touchOsd() }
+                            )
+                        }
+                        item { LuminaButton("快退 30s", enabled = bottomEnabled, compact = true, onClick = { controller.seekRelative(-30.0); touchOsd() }) }
+                        item { LuminaButton("快进 30s", enabled = bottomEnabled, compact = true, onClick = { controller.seekRelative(30.0); touchOsd() }) }
+                        if (seriesEpisodes.size > 1) {
+                            item {
+                                LuminaButton("选集 (${seriesEpisodes.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.EPISODES; touchOsd() })
+                            }
+                        }
+                        item { LuminaButton("字幕 (${playState.subtitleTracks.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.SUBTITLE; touchOsd() }) }
+                        item { LuminaButton("音轨 (${playState.audioTracks.size})", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.AUDIO; touchOsd() }) }
+                        item { LuminaButton("倍速 ${playState.speed}x", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.SPEED; touchOsd() }) }
+                        item { LuminaButton("内核: ${playState.engineName}", enabled = bottomEnabled, compact = true, onClick = { switchEngine() }) }
+                        item { LuminaButton("信息", enabled = bottomEnabled, compact = true, onClick = { activePanel = OsdPanel.INFO; touchOsd() }) }
                     }
                 }
             }
@@ -612,6 +689,33 @@ fun PlayerScreen(
                     .padding(20.dp)
             ) {
                 when (activePanel) {
+                    OsdPanel.EPISODES -> {
+                        Text("选集（共 ${seriesEpisodes.size} 集）", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(10.dp))
+                        val currentIdx = seriesEpisodes.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
+                        val epListState = rememberLazyListState()
+                        LaunchedEffect(activePanel, currentIdx) {
+                            epListState.scrollToItem((currentIdx - 1).coerceAtLeast(0))
+                        }
+                        LazyColumn(
+                            state = epListState,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.height(260.dp)
+                        ) {
+                            itemsIndexed(seriesEpisodes, key = { _, it -> it.id }) { idx, ep ->
+                                val label = listOfNotNull(
+                                    ep.episodeBadge ?: "E${idx + 1}",
+                                    ep.name.takeIf { it.isNotBlank() }
+                                ).joinToString(" · ")
+                                PanelRow(
+                                    label = label,
+                                    selected = ep.id == currentItemId,
+                                    modifier = if (idx == currentIdx) Modifier.focusRequester(panelFocus) else Modifier,
+                                    onClick = { switchEpisode(ep) }
+                                )
+                            }
+                        }
+                    }
                     OsdPanel.SUBTITLE -> {
                         Text("字幕轨与调整", color = LuminaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(10.dp))
@@ -696,6 +800,7 @@ fun PlayerScreen(
                         InfoLine("解码器", playState.hwdecCurrent.ifBlank { playState.hwdecMode })
                         InfoLine("累计丢帧", playState.droppedFrames.toString())
                         InfoLine("当前网速", formatNetworkSpeed(playState.networkSpeedBytesPerSec))
+                        InfoLine("已缓冲", "${playState.bufferedAheadSec.toInt()} 秒")
                         InfoLine("字幕缩放", "%.1fx".format(playState.subScale))
                         Spacer(Modifier.height(10.dp))
                         LuminaButton(

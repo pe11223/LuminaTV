@@ -42,6 +42,7 @@ data class PlaybackState(
     val resolution: String = "",
     val droppedFrames: Int = 0,
     val networkSpeedBytesPerSec: Long = 0L,
+    val bufferedAheadSec: Double = 0.0,
     val audioTracks: List<TrackInfo> = emptyList(),
     val subtitleTracks: List<TrackInfo> = emptyList(),
     val activeAudioId: String = "auto",

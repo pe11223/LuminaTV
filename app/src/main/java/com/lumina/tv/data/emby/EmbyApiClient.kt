@@ -124,12 +124,15 @@ class EmbyApiClient(
         getJson<EmbyItemsResponse>(session, "/emby/Users/${session.userId}/Views").items
             .filter { it.collectionType !in setOf("music", "books", "playlists") }
 
-    suspend fun getResumeItems(session: ServerSession, limit: Int = 16): List<EmbyItem> =
-        getJson<EmbyItemsResponse>(
+    suspend fun getResumeItems(session: ServerSession, limit: Int = 16): List<EmbyItem> {
+        val fetchLimit = (limit * 2).coerceAtMost(40)
+        val raw = getJson<EmbyItemsResponse>(
             session,
-            "/emby/Users/${session.userId}/Items/Resume?Limit=$limit&Recursive=true" +
+            "/emby/Users/${session.userId}/Items/Resume?Limit=$fetchLimit&Recursive=true" +
                 "&Fields=Overview,MediaSources,Genres,UserData&MediaTypes=Video"
         ).items
+        return deduplicateResumeItems(raw).take(limit)
+    }
 
     suspend fun getLatestItems(session: ServerSession, limit: Int = 20): List<EmbyItem> =
         getJson<List<EmbyItem>>(
@@ -152,6 +155,23 @@ class EmbyApiClient(
                 "&IncludeItemTypes=Movie,Series&StartIndex=$startIndex&Limit=$limit" +
                 "&SortBy=$sortBy&SortOrder=$sortOrder&Fields=Overview,Genres,UserData,ProductionYear"
         )
+
+    suspend fun searchItems(
+        session: ServerSession,
+        query: String,
+        includeTypes: String = "Movie,Series,Episode",
+        limit: Int = 36
+    ): List<EmbyItem> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
+        return getJson<EmbyItemsResponse>(
+            session,
+            "/emby/Users/${session.userId}/Items?SearchTerm=$encoded&Recursive=true" +
+                "&IncludeItemTypes=$includeTypes&Limit=$limit" +
+                "&Fields=Overview,Genres,UserData,ProductionYear,MediaSources"
+        ).items
+    }
 
     suspend fun getItemDetail(session: ServerSession, itemId: String): EmbyItem =
         getJson(

@@ -64,6 +64,7 @@ fun HomeScreen(
     onOpenDetail: (EmbyItem) -> Unit,
     onPlayDirect: (EmbyItem) -> Unit,
     onOpenLibrary: (EmbyItem) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -184,6 +185,7 @@ fun HomeScreen(
                         letterSpacing = 2.sp
                     )
                     TopNavChip(text = "首页", selected = true, onClick = { loadHome() })
+                    TopNavChip(text = "搜索", selected = false, onClick = onOpenSearch)
                     TopNavChip(text = "刷新", selected = false, onClick = { loadHome() })
                     TopNavChip(text = "设置", selected = false, onClick = onOpenSettings)
                 }

@@ -30,3 +30,7 @@
 # Media3 ExoPlayer
 -dontwarn androidx.media3.**
 
+# libass-android (ass-kt JNI + ass-media reflection on MatroskaExtractor)
+-keep class io.github.peerless2012.ass.** { *; }
+-keep class androidx.media3.extractor.mkv.MatroskaExtractor { *; }
+

@@ -220,3 +220,30 @@ data class ServerSession(
     val accessToken: String,
     val deviceId: String
 )
+
+fun deduplicateResumeItems(items: List<EmbyItem>): List<EmbyItem> {
+    val result = mutableListOf<EmbyItem>()
+    val indexByKey = HashMap<String, Int>()
+    for (item in items) {
+        val key = when {
+            item.type == "Episode" && !item.seriesName.isNullOrBlank() && item.indexNumber != null ->
+                "ep|${item.seriesName.trim().lowercase()}|${item.parentIndexNumber ?: 0}|${item.indexNumber}"
+            item.type == "Episode" ->
+                "ep|${item.seriesId.orEmpty()}|${item.parentIndexNumber ?: 0}|${item.indexNumber ?: -1}|${item.name.trim().lowercase()}"
+            else ->
+                "item|${item.type}|${item.name.trim().lowercase()}|${item.productionYear ?: 0}"
+        }
+        val existingIdx = indexByKey[key]
+        if (existingIdx == null) {
+            indexByKey[key] = result.size
+            result.add(item)
+        } else {
+            val existingPos = result[existingIdx].userData?.playbackPositionTicks ?: 0L
+            val newPos = item.userData?.playbackPositionTicks ?: 0L
+            if (newPos > existingPos) {
+                result[existingIdx] = item
+            }
+        }
+    }
+    return result
+}

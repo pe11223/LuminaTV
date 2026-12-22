@@ -17,6 +17,9 @@ import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.SubtitleTranscodingExtractorOutput
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.extractor.AssMatroskaExtractor
+import io.github.peerless2012.ass.media.text.AssSubtitleExtractorOutput
 import java.io.ByteArrayOutputStream
 import java.util.zip.DataFormatException
 import java.util.zip.Inflater
@@ -28,7 +31,8 @@ import java.util.zip.Inflater
  */
 @OptIn(UnstableApi::class)
 class ZlibAwareExtractorsFactory(
-    private val subtitleParserFactory: SubtitleParser.Factory
+    private val subtitleParserFactory: SubtitleParser.Factory,
+    private val assHandler: AssHandler? = null
 ) : ExtractorsFactory {
 
     private val defaultFactory = DefaultExtractorsFactory()
@@ -45,11 +49,19 @@ class ZlibAwareExtractorsFactory(
 
     private fun wrapIfMatroska(extractor: Extractor): Extractor =
         if (extractor is MatroskaExtractor) {
-            val rawMatroska = MatroskaExtractor(
-                SubtitleParser.Factory.UNSUPPORTED,
-                MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA
-            )
-            ZlibMatroskaExtractor(rawMatroska, subtitleParserFactory)
+            val rawMatroska = if (assHandler != null) {
+                AssMatroskaExtractor(
+                    SubtitleParser.Factory.UNSUPPORTED,
+                    assHandler,
+                    MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+                )
+            } else {
+                MatroskaExtractor(
+                    SubtitleParser.Factory.UNSUPPORTED,
+                    MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+                )
+            }
+            ZlibMatroskaExtractor(rawMatroska, subtitleParserFactory, assHandler)
         } else {
             extractor
         }
@@ -134,15 +146,23 @@ class ZlibAwareExtractorsFactory(
 @OptIn(UnstableApi::class)
 private class ZlibMatroskaExtractor(
     private val delegate: MatroskaExtractor,
-    private val subtitleParserFactory: SubtitleParser.Factory
+    private val subtitleParserFactory: SubtitleParser.Factory,
+    private val assHandler: AssHandler?
 ) : Extractor {
     override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
 
     override fun init(output: ExtractorOutput) {
         // Place ZlibExtractorOutput BETWEEN raw MatroskaExtractor and SubtitleTranscodingExtractorOutput
-        // so we inflate the full untruncated subtitleSample backing buffer BEFORE SRT/ASS parsing.
+        // so zlib-compressed SRT payloads inflate cleanly, while AssSubtitleExtractorOutput feeds
+        // native ASS/SSA dialogues + embedded MKV fonts directly to libass.
         val transcodingOutput = SubtitleTranscodingExtractorOutput(output, subtitleParserFactory)
-        delegate.init(ZlibExtractorOutput(transcodingOutput))
+        val zlibOutput: ExtractorOutput = ZlibExtractorOutput(transcodingOutput)
+        val finalOutput = if (assHandler != null && delegate is AssMatroskaExtractor) {
+            AssSubtitleExtractorOutput(zlibOutput, assHandler, delegate)
+        } else {
+            zlibOutput
+        }
+        delegate.init(finalOutput)
     }
 
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int =

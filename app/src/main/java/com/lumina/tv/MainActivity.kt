@@ -23,6 +23,7 @@ import com.lumina.tv.ui.screens.detail.DetailScreen
 import com.lumina.tv.ui.screens.home.HomeScreen
 import com.lumina.tv.ui.screens.library.LibraryGridScreen
 import com.lumina.tv.ui.screens.player.PlayerScreen
+import com.lumina.tv.ui.screens.search.SearchScreen
 import com.lumina.tv.ui.screens.settings.SettingsScreen
 import com.lumina.tv.ui.screens.setup.SetupScreen
 import com.lumina.tv.ui.theme.LuminaTheme
@@ -43,11 +44,21 @@ class MainActivity : ComponentActivity() {
             isFocusableInTouchMode = false
             setBackgroundColor(AndroidColor.BLACK)
         }
+        val subtitleOverlayHost = FrameLayout(this).apply {
+            visibility = View.GONE
+            isFocusable = false
+            isFocusableInTouchMode = false
+            setBackgroundColor(AndroidColor.TRANSPARENT)
+        }
         val composeView = ComposeView(this).apply {
             setBackgroundColor(AndroidColor.TRANSPARENT)
         }
         rootContainer.addView(
             videoSurfaceHost,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        rootContainer.addView(
+            subtitleOverlayHost,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         rootContainer.addView(
@@ -88,9 +99,26 @@ class MainActivity : ComponentActivity() {
                                     val encName = URLEncoder.encode(lib.name, "UTF-8")
                                     nav.navigate("library/${lib.id}/$encName")
                                 },
+                                onOpenSearch = {
+                                    nav.navigate("search")
+                                },
                                 onOpenSettings = {
                                     nav.navigate("settings")
                                 }
+                            )
+                        }
+
+                        composable("search") {
+                            SearchScreen(
+                                session = activeSession,
+                                embyApi = app.embyApi,
+                                store = app.serverStore,
+                                onOpenDetail = { item -> nav.navigate("detail/${item.id}") },
+                                onPlayEpisode = { ep ->
+                                    val sec = ticksToSeconds(ep.userData?.playbackPositionTicks).toLong()
+                                    nav.navigate("player/${ep.id}/$sec")
+                                },
+                                onBack = { nav.popBackStack() }
                             )
                         }
 
@@ -150,6 +178,7 @@ class MainActivity : ComponentActivity() {
                                 embyApi = app.embyApi,
                                 rootContainer = rootContainer,
                                 videoSurfaceHost = videoSurfaceHost,
+                                subtitleOverlayHost = subtitleOverlayHost,
                                 onExit = { nav.popBackStack() }
                             )
                         }

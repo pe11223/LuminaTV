@@ -1,6 +1,7 @@
 package com.lumina.tv.player
 
 import android.view.SurfaceView
+import android.widget.FrameLayout
 import kotlinx.coroutines.flow.StateFlow
 
 interface PlayerEngine {
@@ -8,6 +9,8 @@ interface PlayerEngine {
     fun initialize(): Boolean
     fun attachSurfaceView(surfaceView: SurfaceView)
     fun detachSurfaceView()
+    fun attachSubtitleContainer(container: FrameLayout) {}
+    fun detachSubtitleContainer() {}
     fun load(url: String, startPosSec: Double = 0.0)
     fun togglePause()
     fun setPaused(paused: Boolean)

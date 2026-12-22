@@ -18,7 +18,8 @@ class MpvPlayerController(
     private val cacheSizeMb: Int,
     private val defaultSubLang: String,
     private val defaultAudioLang: String,
-    private val initialSubScale: Float
+    private val initialSubScale: Float,
+    private val bufferDurationSec: Int = 120
 ) : PlayerEngine {
     private var mpv: MPVLib? = null
     private var isInitialized = false
@@ -66,6 +67,7 @@ class MpvPlayerController(
                 "time-pos" -> _state.update { it.copy(positionSec = value.coerceAtLeast(0.0)) }
                 "duration" -> _state.update { it.copy(durationSec = value.coerceAtLeast(0.0)) }
                 "speed" -> _state.update { it.copy(speed = value) }
+                "demuxer-cache-duration" -> _state.update { it.copy(bufferedAheadSec = value.coerceAtLeast(0.0)) }
             }
         }
 
@@ -151,9 +153,11 @@ class MpvPlayerController(
             instance.setOptionString("sub-fix-timing", "yes")
             instance.setOptionString("embeddedfonts", "yes")
             instance.setOptionString("cache", "yes")
-            instance.setOptionString("demuxer-max-bytes", "${cacheSizeMb}MiB")
+            val capMb = (com.lumina.tv.data.store.bufferTargetBytesForDuration(bufferDurationSec) / (1024 * 1024))
+                .coerceAtLeast(cacheSizeMb)
+            instance.setOptionString("demuxer-max-bytes", "${capMb}MiB")
             instance.setOptionString("demuxer-max-back-bytes", "16MiB")
-            instance.setOptionString("demuxer-readahead-secs", "20")
+            instance.setOptionString("demuxer-readahead-secs", bufferDurationSec.coerceIn(20, 300).toString())
             instance.setOptionString("network-timeout", "15")
             instance.setOptionString("keep-open", "no")
             instance.setOptionString("save-position-on-quit", "no")
@@ -175,6 +179,7 @@ class MpvPlayerController(
             instance.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_STRING)
             instance.observeProperty("track-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
             instance.observeProperty("cache-speed", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+            instance.observeProperty("demuxer-cache-duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
 
             mpv = instance
             isInitialized = true

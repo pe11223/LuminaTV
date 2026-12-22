@@ -1,10 +1,13 @@
 package com.lumina.tv
 
 import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.EmbyItemsResponse
 import com.lumina.tv.data.emby.PlaybackProgressBody
 import com.lumina.tv.data.emby.PlaybackStartBody
 import com.lumina.tv.data.emby.PlaybackStopBody
+import com.lumina.tv.data.emby.UserData
+import com.lumina.tv.data.emby.deduplicateResumeItems
 import com.lumina.tv.data.emby.formatDuration
 import com.lumina.tv.data.emby.secondsToTicks
 import com.lumina.tv.data.emby.ticksToSeconds
@@ -110,5 +113,44 @@ class EmbyApiParsingTest {
         )
         assertTrue(stopJson.contains("\"PlaySessionId\":\"ps123\""))
         assertTrue(stopJson.contains("\"PositionTicks\":300"))
+    }
+
+    @Test
+    fun deduplicatesDuplicateResumeEpisodesKeepingHighestProgress() {
+        val dup1 = EmbyItem(
+            id = "101",
+            name = "绿野仙踪",
+            type = "Episode",
+            seriesId = "s1",
+            seriesName = "花织同学转生后还是想干架",
+            parentIndexNumber = 1,
+            indexNumber = 2,
+            userData = UserData(playbackPositionTicks = 120_0000000L)
+        )
+        val dup2 = EmbyItem(
+            id = "202",
+            name = "绿野仙踪",
+            type = "Episode",
+            seriesId = "s2",
+            seriesName = "花织同学转生后还是想干架",
+            parentIndexNumber = 1,
+            indexNumber = 2,
+            userData = UserData(playbackPositionTicks = 300_0000000L)
+        )
+        val other = EmbyItem(
+            id = "303",
+            name = "世界最强的魔术师少年与同伴一同胜出",
+            type = "Episode",
+            seriesId = "s3",
+            seriesName = "冰剑的魔术师将要统一世界",
+            parentIndexNumber = 2,
+            indexNumber = 3,
+            userData = UserData(playbackPositionTicks = 150_0000000L)
+        )
+
+        val deduped = deduplicateResumeItems(listOf(dup1, dup2, other))
+        assertEquals(2, deduped.size)
+        assertEquals("202", deduped[0].id)
+        assertEquals("303", deduped[1].id)
     }
 }

@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -27,6 +30,12 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.AssHandlerConfig
+import io.github.peerless2012.ass.media.kt.withAssSupport
+import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory
+import io.github.peerless2012.ass.media.type.AssRenderType
+import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,12 +54,16 @@ import java.util.concurrent.atomic.AtomicLong
 @OptIn(UnstableApi::class)
 class ExoPlayerController(
     private val context: Context,
-    private val initialSubScale: Float
+    private val initialSubScale: Float,
+    private val bufferDurationSec: Int = 120
 ) : PlayerEngine {
 
     private var player: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
     private var attachedSurfaceView: SurfaceView? = null
+    private var assHandler: AssHandler? = null
+    private var subtitleContainer: FrameLayout? = null
+    private var assSubtitleView: AssSubtitleView? = null
     private val rxBytesCounter = AtomicLong(0L)
     private var lastTracks: Tracks = Tracks.EMPTY
     private var pollJob: Job? = null
@@ -264,10 +277,21 @@ class ExoPlayerController(
                 .followSslRedirects(true)
                 .build()
 
+            val handler = AssHandler(
+                AssRenderType.OVERLAY_CANVAS,
+                AssHandlerConfig(glyphSize = 5000, cacheSize = 48)
+            ).apply {
+                renderCallback = { render ->
+                    render?.setFontScale(_state.value.subScale.toFloat())
+                }
+            }
+            assHandler = handler
+
             val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
                 .setTransferListener(speedTransferListener)
-            val subtitleFactory = ZlibUnwrappingSubtitleParserFactory()
-            val extractorsFactory = ZlibAwareExtractorsFactory(subtitleFactory)
+            val assSubtitleFactory = AssSubtitleParserFactory(handler)
+            val subtitleFactory = ZlibUnwrappingSubtitleParserFactory(assSubtitleFactory)
+            val extractorsFactory = ZlibAwareExtractorsFactory(subtitleFactory, handler)
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setSubtitleParserFactory(subtitleFactory)
@@ -282,13 +306,20 @@ class ExoPlayerController(
             }
             trackSelector = selector
 
+            val maxBufferMs = bufferDurationSec.coerceIn(30, 300) * 1000
+            val minBufferMs = (maxBufferMs / 2).coerceIn(20_000, 120_000)
+            val targetBytes = com.lumina.tv.data.store.bufferTargetBytesForDuration(bufferDurationSec)
             val loadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15_000, 60_000, 1_500, 3_000)
+                .setBufferDurationsMs(minBufferMs, maxBufferMs, 1_500, 3_000)
+                .setTargetBufferBytes(targetBytes)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .setBackBuffer(15_000, true)
                 .build()
 
             val renderersFactory = DefaultRenderersFactory(context)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                 .setEnableDecoderFallback(true)
+                .withAssSupport(handler)
 
             val exo = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
@@ -298,9 +329,11 @@ class ExoPlayerController(
 
             exo.addListener(listener)
             exo.addAnalyticsListener(analytics)
+            handler.init(exo)
             exo.playWhenReady = true
             player = exo
             attachedSurfaceView?.let { exo.setVideoSurfaceView(it) }
+            mountAssView()
 
             pollJob = scope.launch {
                 var lastSampleMs = SystemClock.elapsedRealtime()
@@ -315,11 +348,13 @@ class ExoPlayerController(
                     if (p != null && p.playbackState != Player.STATE_IDLE) {
                         val pos = (p.currentPosition.coerceAtLeast(0L)) / 1000.0
                         val dur = (p.duration.takeIf { d -> d > 0 } ?: 0L) / 1000.0
+                        val bufferedAhead = ((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)) / 1000.0
                         _state.update {
                             it.copy(
                                 positionSec = pos,
                                 durationSec = dur,
-                                networkSpeedBytesPerSec = speedBps
+                                networkSpeedBytesPerSec = speedBps,
+                                bufferedAheadSec = bufferedAhead
                             )
                         }
                     } else {
@@ -346,6 +381,33 @@ class ExoPlayerController(
         attachedSurfaceView = null
     }
 
+    private fun mountAssView() {
+        val container = subtitleContainer ?: return
+        val handler = assHandler ?: return
+        container.removeAllViews()
+        val view = AssSubtitleView(context, handler).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+            visibility = if (_state.value.activeSubId == "no") View.GONE else View.VISIBLE
+        }
+        container.addView(
+            view,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        assSubtitleView = view
+    }
+
+    override fun attachSubtitleContainer(container: FrameLayout) {
+        subtitleContainer = container
+        mountAssView()
+    }
+
+    override fun detachSubtitleContainer() {
+        subtitleContainer?.removeAllViews()
+        subtitleContainer = null
+        assSubtitleView = null
+    }
+
     override fun load(url: String, startPosSec: Double) {
         val p = player ?: return
         rxBytesCounter.set(0L)
@@ -355,6 +417,7 @@ class ExoPlayerController(
                 isBuffering = true,
                 droppedFrames = 0,
                 networkSpeedBytesPerSec = 0L,
+                bufferedAheadSec = 0.0,
                 topSubtitleLines = emptyList(),
                 subtitleLines = emptyList(),
                 positionSec = startPosSec.coerceAtLeast(0.0),
@@ -401,6 +464,7 @@ class ExoPlayerController(
         val builder = selector.buildUponParameters()
         if (idOrNo == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            assSubtitleView?.visibility = View.GONE
             _state.update {
                 it.copy(
                     activeSubId = "no",
@@ -416,6 +480,7 @@ class ExoPlayerController(
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx)))
+            assSubtitleView?.visibility = View.VISIBLE
             _state.update { it.copy(activeSubId = idOrNo) }
         }
         selector.setParameters(builder)
@@ -436,7 +501,9 @@ class ExoPlayerController(
     }
 
     override fun setSubScale(scale: Double) {
-        _state.update { it.copy(subScale = scale.coerceIn(0.6, 1.8)) }
+        val clamped = scale.coerceIn(0.6, 1.8)
+        _state.update { it.copy(subScale = clamped) }
+        assHandler?.render?.setFontScale(clamped.toFloat())
     }
 
     override fun setSubDelay(delaySec: Double) {
@@ -450,11 +517,16 @@ class ExoPlayerController(
     override fun destroy() {
         pollJob?.cancel()
         scope.cancel()
+        detachSubtitleContainer()
         attachedSurfaceView = null
-        val p = player ?: return
+        val p = player
         player = null
-        p.removeListener(listener)
-        p.removeAnalyticsListener(analytics)
-        p.release()
+        if (p != null) {
+            p.removeListener(listener)
+            p.removeAnalyticsListener(analytics)
+            p.release()
+        }
+        assHandler?.release()
+        assHandler = null
     }
 }

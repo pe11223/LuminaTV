@@ -283,7 +283,8 @@ fun LuminaButton(
     primary: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    compact: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
@@ -308,12 +309,12 @@ fun LuminaButton(
             .background(bg)
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = if (compact) 13.dp else 20.dp, vertical = if (compact) 8.dp else 10.dp)
     ) {
         Text(
             text = text,
             color = fg,
-            fontSize = 14.sp,
+            fontSize = if (compact) 13.sp else 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
