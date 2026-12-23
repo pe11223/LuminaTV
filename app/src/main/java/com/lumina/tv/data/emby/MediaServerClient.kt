@@ -7,11 +7,14 @@ package com.lumina.tv.data.emby
 interface MediaServerClient {
     var clientIdentity: String
 
+    suspend fun detectServerType(rawServerUrl: String): String
+
     suspend fun authenticateByName(
         rawServerUrl: String,
         username: String,
         password: String,
-        deviceId: String
+        deviceId: String,
+        preferredServerType: String = "auto"
     ): Result<ServerSession>
 
     suspend fun getViews(session: ServerSession): List<EmbyItem>

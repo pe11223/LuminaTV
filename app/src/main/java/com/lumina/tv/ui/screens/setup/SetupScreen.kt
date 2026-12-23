@@ -73,8 +73,9 @@ fun SetupScreen(
 
     var discovered by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
     var scanning by remember { mutableStateOf(true) }
-    var statusText by remember { mutableStateOf("正在扫描局域网 Emby 服务器…") }
+    var statusText by remember { mutableStateOf("正在扫描局域网 Emby / Jellyfin 服务器…") }
 
+    var selectedServerType by remember { mutableStateOf("auto") }
     var serverUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -125,11 +126,12 @@ fun SetupScreen(
     fun scanLan() {
         scope.launch {
             scanning = true
-            statusText = "正在扫描局域网 Emby 服务器…"
+            statusText = "正在扫描局域网 Emby / Jellyfin 服务器…"
             val servers = EmbyUdpDiscovery.discover(timeoutMs = 2500)
             discovered = servers
             if (servers.isNotEmpty() && serverUrl.isBlank()) {
                 serverUrl = servers.first().address
+                selectedServerType = servers.first().serverType
             }
             statusText = if (servers.isEmpty()) {
                 "未自动发现服务器，可手动输入或右侧扫码快连"
@@ -156,7 +158,8 @@ fun SetupScreen(
                 rawServerUrl = trimmedUrl,
                 username = trimmedUser,
                 password = password,
-                deviceId = deviceId
+                deviceId = deviceId,
+                preferredServerType = selectedServerType
             )
             result.fold(
                 onSuccess = { session ->
@@ -229,7 +232,7 @@ fun SetupScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "连接你的 Emby 媒体库",
+                    text = "连接你的媒体库",
                     color = LuminaColors.TextPrimary,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
@@ -243,28 +246,43 @@ fun SetupScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                // Server type selector (Auto / Emby / Jellyfin)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("auto" to "自动识别", "emby" to "Emby", "jellyfin" to "Jellyfin").forEach { (type, label) ->
+                        LuminaButton(
+                            text = label,
+                            primary = selectedServerType == type,
+                            compact = true,
+                            onClick = { selectedServerType = type }
+                        )
+                    }
+                }
+
                 // LAN-discovered servers row
                 if (discovered.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(discovered, key = { it.address }) { srv ->
+                        items(discovered, key = { "${it.serverType}|${it.address}" }) { srv ->
+                            val typeTag = if (srv.serverType.equals("jellyfin", true)) "Jellyfin" else "Emby"
                             DiscoveredChip(
-                                name = srv.name.ifBlank { "Emby" },
+                                name = "${srv.name.ifBlank { typeTag }} · $typeTag",
                                 address = srv.address,
                                 selected = serverUrl == srv.address,
                                 onClick = {
                                     serverUrl = srv.address
+                                    selectedServerType = srv.serverType
                                     loginError = null
                                     webServer.stop()
                                     webServer.start(srv.address)
-                                    statusText = "已填入 ${srv.name.ifBlank { srv.address }}"
+                                    statusText = "已填入 ${srv.name.ifBlank { srv.address }} ($typeTag)"
                                 }
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 SetupInputFieldCard(
                     label = "服务器地址",

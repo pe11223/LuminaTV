@@ -23,7 +23,8 @@ import java.net.URLDecoder
 data class LanLoginPayload(
     val serverUrl: String = "",
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    val serverType: String = "auto"
 )
 
 class LanWebSetupServer(
@@ -118,7 +119,8 @@ class LanWebSetupServer(
                         rawServerUrl = payload.serverUrl,
                         username = payload.username,
                         password = payload.password,
-                        deviceId = deviceId
+                        deviceId = deviceId,
+                        preferredServerType = payload.serverType
                     )
                     result.fold(
                         onSuccess = { session ->
@@ -195,7 +197,8 @@ class LanWebSetupServer(
             return LanLoginPayload(
                 serverUrl = map["serverUrl"].orEmpty().ifBlank { map["url"].orEmpty() },
                 username = map["username"].orEmpty().ifBlank { map["user"].orEmpty() },
-                password = map["password"].orEmpty().ifBlank { map["pwd"].orEmpty() }
+                password = map["password"].orEmpty().ifBlank { map["pwd"].orEmpty() },
+                serverType = map["serverType"].orEmpty().ifBlank { "auto" }
             )
         }
 
@@ -225,8 +228,8 @@ class LanWebSetupServer(
             h1{margin:0 0 6px;font-size:22px;font-weight:600}
             p{margin:0 0 22px;color:#94A3B8;font-size:14px}
             label{display:block;font-size:13px;color:#CBD5E1;margin:14px 0 6px}
-            input{width:100%;box-sizing:border-box;background:#0B0E14;border:1px solid #2C3A54;color:#F8FAFC;border-radius:10px;padding:12px 14px;font-size:15px;outline:none}
-            input:focus{border-color:#38BDF8}
+            input,select{width:100%;box-sizing:border-box;background:#0B0E14;border:1px solid #2C3A54;color:#F8FAFC;border-radius:10px;padding:12px 14px;font-size:15px;outline:none}
+            input:focus,select:focus{border-color:#38BDF8}
             button{width:100%;margin-top:22px;background:#38BDF8;color:#06121E;border:0;border-radius:12px;padding:13px;font-size:16px;font-weight:600;cursor:pointer}
             #msg{margin-top:14px;font-size:14px;text-align:center;min-height:20px}
           </style>
@@ -234,10 +237,16 @@ class LanWebSetupServer(
         <body>
           <div class="card">
             <h1>Lumina TV · 局域网快连</h1>
-            <p>填写你的 Emby 服务器信息，提交后电视将自动登录。</p>
+            <p>填写你的 Emby 或 Jellyfin 服务器信息，提交后电视将自动登录。</p>
             <form id="f">
+              <label>服务器类型</label>
+              <select id="serverType">
+                <option value="auto" selected>自动识别（推荐）</option>
+                <option value="emby">Emby</option>
+                <option value="jellyfin">Jellyfin</option>
+              </select>
               <label>服务器地址</label>
-              <input id="serverUrl" type="url" value="$defaultServerUrl" placeholder="http://192.168.1.97:8096 或 https://emby.example.com" required />
+              <input id="serverUrl" type="url" value="$defaultServerUrl" placeholder="http://192.168.1.97:8096 或 https://media.example.com" required />
               <label>用户名</label>
               <input id="username" type="text" placeholder="admin" required />
               <label>密码</label>
@@ -257,6 +266,7 @@ class LanWebSetupServer(
                   method: 'POST',
                   headers: {'Content-Type': 'application/json'},
                   body: JSON.stringify({
+                    serverType: document.getElementById('serverType').value,
                     serverUrl: document.getElementById('serverUrl').value.trim(),
                     username: document.getElementById('username').value.trim(),
                     password: document.getElementById('password').value

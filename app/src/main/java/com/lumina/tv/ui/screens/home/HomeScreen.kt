@@ -151,7 +151,8 @@ fun HomeScreen(
         // Upper full-bleed Hero Backdrop with smooth cinema scrim (zero blur cost on API 28)
         HomeHeroBackdrop(
             heroItem = heroItem,
-            serverUrl = session.serverUrl
+            serverUrl = session.serverUrl,
+            serverType = session.serverType
         )
 
         Column(modifier = Modifier.fillMaxSize()) {
@@ -226,6 +227,7 @@ fun HomeScreen(
                                     ContinueCard(
                                         item = item,
                                         serverUrl = session.serverUrl,
+                                        serverType = session.serverType,
                                         onFocused = { focusedHeroCandidate = item },
                                         onClick = { onPlayDirect(item) }
                                     )
@@ -245,6 +247,7 @@ fun HomeScreen(
                                     LibraryCard(
                                         item = lib,
                                         serverUrl = session.serverUrl,
+                                        serverType = session.serverType,
                                         onClick = { onOpenLibrary(lib) }
                                     )
                                 }
@@ -263,6 +266,7 @@ fun HomeScreen(
                                     PosterCard(
                                         item = item,
                                         serverUrl = session.serverUrl,
+                                        serverType = session.serverType,
                                         onFocused = { focusedHeroCandidate = item },
                                         onClick = { onOpenDetail(item) }
                                     )
@@ -333,7 +337,8 @@ private val HeroVertScrim = Brush.verticalGradient(
 @Composable
 private fun HomeHeroBackdrop(
     heroItem: EmbyItem?,
-    serverUrl: String
+    serverUrl: String,
+    serverType: String = "emby"
 ) {
     Crossfade(
         targetState = heroItem,
@@ -343,10 +348,10 @@ private fun HomeHeroBackdrop(
             .fillMaxWidth()
             .height(340.dp)
     ) { target ->
-        val bgUrl = remember(target?.id, serverUrl) {
+        val bgUrl = remember(target?.id, serverUrl, serverType) {
             val pair = target?.primaryBackdropTarget
             if (pair != null) {
-                EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280)
+                EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280, serverType)
             } else null
         }
         Box(Modifier.fillMaxSize()) {

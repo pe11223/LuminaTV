@@ -60,20 +60,79 @@ class EmbyApiClient(
         return if (token.isNullOrBlank()) base else """$base, Token="$token""""
     }
 
+    private fun Request.Builder.applyMediaHeaders(
+        serverType: String,
+        deviceId: String,
+        token: String? = null
+    ): Request.Builder {
+        val auth = authHeader(deviceId, token)
+        header("User-Agent", activeProfile().userAgent)
+        header("X-Emby-Authorization", auth)
+        if (serverType.equals("jellyfin", ignoreCase = true)) {
+            header("Authorization", auth)
+        }
+        if (!token.isNullOrBlank()) {
+            header("X-Emby-Token", token)
+        }
+        return this
+    }
+
+    private fun probePublicInfo(url: String): PublicServerInfo? {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", activeProfile().userAgent)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val text = resp.body?.string() ?: return null
+                json.decodeFromString<PublicServerInfo>(text)
+            }
+        }.getOrNull()
+    }
+
+    override suspend fun detectServerType(rawServerUrl: String): String = withContext(Dispatchers.IO) {
+        val trimmed = rawServerUrl.trim().trimEnd('/')
+        if (trimmed.endsWith("/emby", ignoreCase = true)) return@withContext "emby"
+
+        val base = normalizeServerUrl(trimmed, serverType = "jellyfin")
+        val rootInfo = probePublicInfo("$base/System/Info/Public")
+        if (rootInfo != null) {
+            if (rootInfo.productName.contains("jellyfin", ignoreCase = true)) return@withContext "jellyfin"
+            if (rootInfo.productName.contains("emby", ignoreCase = true)) return@withContext "emby"
+        }
+
+        val embyInfo = probePublicInfo("$base/emby/System/Info/Public")
+        if (embyInfo != null) {
+            if (embyInfo.productName.contains("jellyfin", ignoreCase = true)) return@withContext "jellyfin"
+            return@withContext "emby"
+        }
+
+        "emby"
+    }
+
     override suspend fun authenticateByName(
         rawServerUrl: String,
         username: String,
         password: String,
-        deviceId: String
+        deviceId: String,
+        preferredServerType: String
     ): Result<ServerSession> = withContext(Dispatchers.IO) {
         runCatching {
-            val baseUrl = normalizeServerUrl(rawServerUrl)
+            val resolvedType = when (preferredServerType.lowercase()) {
+                "emby" -> "emby"
+                "jellyfin" -> "jellyfin"
+                else -> detectServerType(rawServerUrl)
+            }
+            val baseUrl = normalizeServerUrl(rawServerUrl, resolvedType)
+            val prefix = apiPrefixFor(resolvedType)
+            val publicInfo = probePublicInfo("$baseUrl$prefix/System/Info/Public")
             val body = json.encodeToString(AuthRequest(username.trim(), password))
                 .toRequestBody(jsonMediaType)
             val req = Request.Builder()
-                .url("$baseUrl/emby/Users/AuthenticateByName")
-                .header("User-Agent", activeProfile().userAgent)
-                .header("X-Emby-Authorization", authHeader(deviceId))
+                .url("$baseUrl$prefix/Users/AuthenticateByName")
+                .applyMediaHeaders(resolvedType, deviceId)
                 .post(body)
                 .build()
             http.newCall(req).execute().use { resp ->
@@ -81,21 +140,23 @@ class EmbyApiClient(
                     val hint = when (resp.code) {
                         401 -> "用户名或密码错误"
                         403 -> "访问被拒绝 (403)"
-                        404 -> "未找到 Emby 接口，请检查地址与端口"
+                        404 -> "未找到登录接口，请检查地址与服务器类型（Emby / Jellyfin）"
                         else -> "连接失败 (HTTP ${resp.code})"
                     }
                     throw IOException(hint)
                 }
                 val payload = resp.body?.string() ?: throw IOException("空响应")
                 val auth = json.decodeFromString<AuthResponse>(payload)
+                val friendlyName = publicInfo?.serverName?.takeIf { it.isNotBlank() }
+                    ?: baseUrl.removePrefix("http://").removePrefix("https://")
                 ServerSession(
                     serverUrl = baseUrl,
-                    serverName = baseUrl.removePrefix("http://").removePrefix("https://"),
+                    serverName = friendlyName,
                     userId = auth.user.id,
                     username = auth.user.name.ifBlank { username.trim() },
                     accessToken = auth.accessToken,
                     deviceId = deviceId,
-                    serverType = "emby"
+                    serverType = resolvedType
                 )
             }
         }
@@ -103,19 +164,18 @@ class EmbyApiClient(
 
     private suspend inline fun <reified T> getJson(
         session: ServerSession,
-        pathWithQuery: String
+        relativePathWithQuery: String
     ): T = withContext(Dispatchers.IO) {
-        val baseUrl = normalizeServerUrl(session.serverUrl)
+        val baseUrl = normalizeServerUrl(session.serverUrl, session.serverType)
+        val prefix = apiPrefixFor(session.serverType)
         val req = Request.Builder()
-            .url("$baseUrl$pathWithQuery")
-            .header("User-Agent", activeProfile().userAgent)
-            .header("X-Emby-Authorization", authHeader(session.deviceId, session.accessToken))
-            .header("X-Emby-Token", session.accessToken)
+            .url("$baseUrl$prefix$relativePathWithQuery")
+            .applyMediaHeaders(session.serverType, session.deviceId, session.accessToken)
             .get()
             .build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IOException("Emby 请求失败 (HTTP ${resp.code})")
+                throw IOException("服务器请求失败 (HTTP ${resp.code})")
             }
             val text = resp.body?.string() ?: throw IOException("空响应")
             json.decodeFromString<T>(text)
@@ -124,33 +184,32 @@ class EmbyApiClient(
 
     private suspend fun postJson(
         session: ServerSession,
-        path: String,
+        relativePath: String,
         bodyJson: String
     ) = withContext(Dispatchers.IO) {
-        val baseUrl = normalizeServerUrl(session.serverUrl)
+        val baseUrl = normalizeServerUrl(session.serverUrl, session.serverType)
+        val prefix = apiPrefixFor(session.serverType)
         val req = Request.Builder()
-            .url("$baseUrl$path")
-            .header("User-Agent", activeProfile().userAgent)
-            .header("X-Emby-Authorization", authHeader(session.deviceId, session.accessToken))
-            .header("X-Emby-Token", session.accessToken)
+            .url("$baseUrl$prefix$relativePath")
+            .applyMediaHeaders(session.serverType, session.deviceId, session.accessToken)
             .post(bodyJson.toRequestBody(jsonMediaType))
             .build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                android.util.Log.w("LuminaEmby", "POST $path failed: HTTP ${resp.code}")
+                android.util.Log.w("LuminaEmby", "POST $prefix$relativePath failed: HTTP ${resp.code}")
             }
         }
     }
 
     override suspend fun getViews(session: ServerSession): List<EmbyItem> =
-        getJson<EmbyItemsResponse>(session, "/emby/Users/${session.userId}/Views").items
+        getJson<EmbyItemsResponse>(session, "/Users/${session.userId}/Views").items
             .filter { it.collectionType !in setOf("music", "books", "playlists") }
 
     override suspend fun getResumeItems(session: ServerSession, limit: Int): List<EmbyItem> {
         val fetchLimit = (limit * 2).coerceAtMost(40)
         val raw = getJson<EmbyItemsResponse>(
             session,
-            "/emby/Users/${session.userId}/Items/Resume?Limit=$fetchLimit&Recursive=true" +
+            "/Users/${session.userId}/Items/Resume?Limit=$fetchLimit&Recursive=true" +
                 "&Fields=Overview,MediaSources,Genres,UserData&MediaTypes=Video"
         ).items
         return deduplicateResumeItems(raw).take(limit)
@@ -159,7 +218,7 @@ class EmbyApiClient(
     override suspend fun getLatestItems(session: ServerSession, limit: Int): List<EmbyItem> =
         getJson<List<EmbyItem>>(
             session,
-            "/emby/Users/${session.userId}/Items/Latest?Limit=$limit" +
+            "/Users/${session.userId}/Items/Latest?Limit=$limit" +
                 "&Fields=Overview,MediaSources,Genres,UserData&IncludeItemTypes=Movie,Series"
         )
 
@@ -173,22 +232,22 @@ class EmbyApiClient(
     ): EmbyItemsResponse =
         getJson(
             session,
-            "/emby/Users/${session.userId}/Items?ParentId=$parentId&Recursive=true" +
+            "/Users/${session.userId}/Items?ParentId=$parentId&Recursive=true" +
                 "&IncludeItemTypes=Movie,Series&StartIndex=$startIndex&Limit=$limit" +
                 "&SortBy=$sortBy&SortOrder=$sortOrder&Fields=Overview,Genres,UserData,ProductionYear"
         )
 
     /**
-     * Loads the lightweight Movie/Series catalog from the local Emby server for instant
+     * Loads the lightweight Movie/Series catalog from the local Emby/Jellyfin server for instant
      * client-side fuzzy & Pinyin-initial search.
-     * Note: `.strm` files and Emby metadata live locally on the host — querying the catalog
+     * Note: `.strm` files and server metadata live locally on the host — querying the catalog
      * causes ZERO cloud-drive traffic; only video stream playback hits the cloud drive.
      */
     override suspend fun getSearchCatalog(
         session: ServerSession,
         forceRefresh: Boolean
     ): List<EmbyItem> {
-        val key = "${normalizeServerUrl(session.serverUrl)}|${session.userId}"
+        val key = "${session.serverType}|${normalizeServerUrl(session.serverUrl, session.serverType)}|${session.userId}"
         val now = System.currentTimeMillis()
         val ttlMs = 5L * 60L * 1000L
         if (!forceRefresh && cachedCatalogKey == key && cachedCatalogItems.isNotEmpty() && now - cachedCatalogTimeMs < ttlMs) {
@@ -196,7 +255,7 @@ class EmbyApiClient(
         }
         val items = getJson<EmbyItemsResponse>(
             session,
-            "/emby/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+            "/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
                 "&Limit=2000&Fields=OriginalTitle,Overview,UserData,ProductionYear" +
                 "&SortBy=SortName&SortOrder=Ascending"
         ).items
@@ -217,7 +276,7 @@ class EmbyApiClient(
         val encoded = java.net.URLEncoder.encode(trimmed, "UTF-8")
         return getJson<EmbyItemsResponse>(
             session,
-            "/emby/Users/${session.userId}/Items?SearchTerm=$encoded&Recursive=true" +
+            "/Users/${session.userId}/Items?SearchTerm=$encoded&Recursive=true" +
                 "&IncludeItemTypes=$includeTypes&Limit=$limit" +
                 "&Fields=Overview,Genres,UserData,ProductionYear,MediaSources"
         ).items
@@ -226,13 +285,13 @@ class EmbyApiClient(
     override suspend fun getItemDetail(session: ServerSession, itemId: String): EmbyItem =
         getJson(
             session,
-            "/emby/Users/${session.userId}/Items/$itemId?Fields=Overview,MediaSources,Genres,UserData,Chapters"
+            "/Users/${session.userId}/Items/$itemId?Fields=Overview,MediaSources,Genres,UserData,Chapters"
         )
 
     override suspend fun getSeasons(session: ServerSession, seriesId: String): List<EmbyItem> =
         getJson<EmbyItemsResponse>(
             session,
-            "/emby/Shows/$seriesId/Seasons?UserId=${session.userId}&Fields=UserData"
+            "/Shows/$seriesId/Seasons?UserId=${session.userId}&Fields=UserData"
         ).items
 
     override suspend fun getEpisodes(
@@ -243,7 +302,7 @@ class EmbyApiClient(
         val seasonParam = if (seasonId != null) "&SeasonId=$seasonId" else ""
         return getJson<EmbyItemsResponse>(
             session,
-            "/emby/Shows/$seriesId/Episodes?UserId=${session.userId}$seasonParam" +
+            "/Shows/$seriesId/Episodes?UserId=${session.userId}$seasonParam" +
                 "&Fields=Overview,MediaSources,UserData"
         ).items
     }
@@ -251,17 +310,16 @@ class EmbyApiClient(
     override suspend fun getPlaybackInfo(session: ServerSession, itemId: String): PlaybackInfoResponse =
         getJson(
             session,
-            "/emby/Items/$itemId/PlaybackInfo?UserId=${session.userId}"
+            "/Items/$itemId/PlaybackInfo?UserId=${session.userId}"
         )
 
     override suspend fun setFavorite(session: ServerSession, itemId: String, favorite: Boolean) =
         withContext(Dispatchers.IO) {
-            val baseUrl = normalizeServerUrl(session.serverUrl)
+            val baseUrl = normalizeServerUrl(session.serverUrl, session.serverType)
+            val prefix = apiPrefixFor(session.serverType)
             val builder = Request.Builder()
-                .url("$baseUrl/emby/Users/${session.userId}/FavoriteItems/$itemId")
-                .header("User-Agent", activeProfile().userAgent)
-                .header("X-Emby-Authorization", authHeader(session.deviceId, session.accessToken))
-                .header("X-Emby-Token", session.accessToken)
+                .url("$baseUrl$prefix/Users/${session.userId}/FavoriteItems/$itemId")
+                .applyMediaHeaders(session.serverType, session.deviceId, session.accessToken)
             val req = if (favorite) {
                 builder.post("".toRequestBody(null)).build()
             } else {
@@ -290,7 +348,7 @@ class EmbyApiClient(
                     positionTicks = secondsToTicks(posSec)
                 )
             )
-            postJson(session, "/emby/Sessions/Playing", body)
+            postJson(session, "/Sessions/Playing", body)
         }
     }
 
@@ -314,7 +372,7 @@ class EmbyApiClient(
                     eventName = eventName
                 )
             )
-            postJson(session, "/emby/Sessions/Playing/Progress", body)
+            postJson(session, "/Sessions/Playing/Progress", body)
         }
     }
 
@@ -334,7 +392,7 @@ class EmbyApiClient(
                     positionTicks = secondsToTicks(posSec)
                 )
             )
-            postJson(session, "/emby/Sessions/Playing/Stopped", body)
+            postJson(session, "/Sessions/Playing/Stopped", body)
         }
     }
 
@@ -344,8 +402,8 @@ class EmbyApiClient(
                 id = "lumina",
                 displayName = "Lumina TV",
                 clientName = "Lumina TV",
-                version = "1.1.0",
-                userAgent = "LuminaTV/1.1.0 (Android TV)"
+                version = "1.2.0",
+                userAgent = "LuminaTV/1.2.0 (Android TV)"
             ),
             ClientIdentityProfile(
                 id = "emby_tv",
@@ -355,25 +413,63 @@ class EmbyApiClient(
                 userAgent = "Emby/3.4.20 (Linux;Android 9) AndroidXMedia3/1.9.2"
             ),
             ClientIdentityProfile(
+                id = "emby_android_tv",
+                displayName = "Emby TV",
+                clientName = "Emby for AndroidTV",
+                version = "2.1.14g",
+                userAgent = "Emby/2.1.14g (Linux;Android 9)"
+            ),
+            ClientIdentityProfile(
+                id = "jellyfin_tv",
+                displayName = "Jellyfin TV",
+                clientName = "Jellyfin Android TV",
+                version = "0.18.4",
+                userAgent = "Jellyfin-AndroidTV/0.18.4 (Linux;Android 9)"
+            ),
+            ClientIdentityProfile(
                 id = "infuse",
                 displayName = "Infuse",
                 clientName = "Infuse",
                 version = "8.0.0",
                 userAgent = "Infuse/8.0.0"
+            ),
+            ClientIdentityProfile(
+                id = "vidhub",
+                displayName = "VidHub",
+                clientName = "VidHub",
+                version = "1.7.0",
+                userAgent = "VidHub/1.7.0"
+            ),
+            ClientIdentityProfile(
+                id = "senplayer",
+                displayName = "SenPlayer",
+                clientName = "SenPlayer",
+                version = "5.0.0",
+                userAgent = "SenPlayer/5.0.0"
+            ),
+            ClientIdentityProfile(
+                id = "yamby",
+                displayName = "Yamby",
+                clientName = "Yamby",
+                version = "1.0.10",
+                userAgent = "Yamby/1.0.10 (Android)"
             )
         )
 
         fun profileFor(id: String): ClientIdentityProfile =
             CLIENT_IDENTITY_PROFILES.firstOrNull { it.id == id } ?: CLIENT_IDENTITY_PROFILES.first()
 
+        fun apiPrefixFor(serverType: String): String =
+            if (serverType.equals("jellyfin", ignoreCase = true)) "" else "/emby"
+
         /**
          * Normalizes local or reverse-proxied server URLs:
          * - prepends `http://` when scheme is omitted
          * - strips trailing slashes
-         * - strips a trailing `/emby` segment (case-insensitive) to prevent `/emby/emby/...`
-         *   while preserving custom reverse-proxy subpaths like `https://host/media`.
+         * - strips a trailing `/emby` segment (for Emby only) to prevent `/emby/emby/...`
+         *   while preserving custom subpaths like `https://host/media` or `https://host/jellyfin`.
          */
-        fun normalizeServerUrl(raw: String): String {
+        fun normalizeServerUrl(raw: String, serverType: String = "emby"): String {
             var cleaned = raw.trim().trimEnd('/')
             if (cleaned.isEmpty()) return cleaned
             if (!cleaned.startsWith("http://", ignoreCase = true) &&
@@ -381,7 +477,9 @@ class EmbyApiClient(
             ) {
                 cleaned = "http://$cleaned"
             }
-            if (cleaned.endsWith("/emby", ignoreCase = true)) {
+            if (!serverType.equals("jellyfin", ignoreCase = true) &&
+                cleaned.endsWith("/emby", ignoreCase = true)
+            ) {
                 cleaned = cleaned.dropLast(5).trimEnd('/')
             }
             return cleaned
@@ -392,10 +490,12 @@ class EmbyApiClient(
             itemId: String,
             mediaSourceId: String?,
             apiKey: String,
-            playSessionId: String? = null
+            playSessionId: String? = null,
+            serverType: String = "emby"
         ): String {
-            val cleanBase = normalizeServerUrl(serverUrl)
-            val builder = "$cleanBase/emby/Videos/$itemId/stream".toHttpUrlOrNull()!!.newBuilder()
+            val cleanBase = normalizeServerUrl(serverUrl, serverType)
+            val prefix = apiPrefixFor(serverType)
+            val builder = "$cleanBase$prefix/Videos/$itemId/stream".toHttpUrlOrNull()!!.newBuilder()
                 .addQueryParameter("static", "true")
                 .addQueryParameter("api_key", apiKey)
             if (!mediaSourceId.isNullOrBlank()) {
@@ -411,9 +511,11 @@ class EmbyApiClient(
             serverUrl: String,
             itemId: String,
             mediaSource: MediaSource,
-            apiKey: String
+            apiKey: String,
+            serverType: String = "emby"
         ): List<ExternalSubtitle> {
-            val cleanBase = normalizeServerUrl(serverUrl)
+            val cleanBase = normalizeServerUrl(serverUrl, serverType)
+            val prefix = apiPrefixFor(serverType)
             val out = mutableListOf<ExternalSubtitle>()
             for (stream in mediaSource.mediaStreams) {
                 if (!stream.type.equals("Subtitle", ignoreCase = true) || !stream.isExternal) continue
@@ -426,12 +528,12 @@ class EmbyApiClient(
                 val rawDelivery = stream.deliveryUrl?.trim()
                 val rawUrl = when {
                     rawDelivery.isNullOrBlank() ->
-                        "$cleanBase/emby/Videos/$itemId/${mediaSource.id}/Subtitles/${stream.index}/Stream.$ext"
+                        "$cleanBase$prefix/Videos/$itemId/${mediaSource.id}/Subtitles/${stream.index}/Stream.$ext"
                     rawDelivery.startsWith("http://", ignoreCase = true) ||
                         rawDelivery.startsWith("https://", ignoreCase = true) -> rawDelivery
-                    rawDelivery.startsWith("/emby/", ignoreCase = true) -> "$cleanBase$rawDelivery"
-                    rawDelivery.startsWith("/") -> "$cleanBase/emby$rawDelivery"
-                    else -> "$cleanBase/emby/$rawDelivery"
+                    prefix.isNotEmpty() && rawDelivery.startsWith("$prefix/", ignoreCase = true) -> "$cleanBase$rawDelivery"
+                    rawDelivery.startsWith("/") -> "$cleanBase$prefix$rawDelivery"
+                    else -> "$cleanBase$prefix/$rawDelivery"
                 }
                 val finalUrl = rawUrl.toHttpUrlOrNull()?.let { parsed ->
                     if (parsed.queryParameter("api_key").isNullOrBlank() && apiKey.isNotBlank()) {
@@ -466,10 +568,12 @@ class EmbyApiClient(
             itemId: String,
             tag: String? = null,
             imageType: String = "Primary",
-            maxWidth: Int = 420
+            maxWidth: Int = 420,
+            serverType: String = "emby"
         ): String {
-            val cleanBase = normalizeServerUrl(serverUrl)
-            val builder = "$cleanBase/emby/Items/$itemId/Images/$imageType".toHttpUrlOrNull()!!.newBuilder()
+            val cleanBase = normalizeServerUrl(serverUrl, serverType)
+            val prefix = apiPrefixFor(serverType)
+            val builder = "$cleanBase$prefix/Items/$itemId/Images/$imageType".toHttpUrlOrNull()!!.newBuilder()
                 .addQueryParameter("maxWidth", maxWidth.toString())
                 .addQueryParameter("quality", "88")
             if (!tag.isNullOrBlank()) {

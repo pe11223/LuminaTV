@@ -117,10 +117,10 @@ fun DetailScreen(
     }
 
     val current = item
-    val bgUrl = remember(current?.id) {
+    val bgUrl = remember(current?.id, session.serverType) {
         val pair = current?.primaryBackdropTarget
         if (pair != null) {
-            EmbyApiClient.buildImageUrl(session.serverUrl, pair.first, pair.second, "Backdrop", 1280)
+            EmbyApiClient.buildImageUrl(session.serverUrl, pair.first, pair.second, "Backdrop", 1280, session.serverType)
         } else null
     }
 
@@ -181,7 +181,7 @@ fun DetailScreen(
                         current.seriesId ?: current.id
                     } else current.id
                     AsyncImage(
-                        model = EmbyApiClient.buildImageUrl(session.serverUrl, posterTargetId, posterTag, "Primary", 400),
+                        model = EmbyApiClient.buildImageUrl(session.serverUrl, posterTargetId, posterTag, "Primary", 400, session.serverType),
                         contentDescription = current.displayTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -294,6 +294,7 @@ fun DetailScreen(
                             EpisodeCard(
                                 ep = ep,
                                 serverUrl = session.serverUrl,
+                                serverType = session.serverType,
                                 onClick = {
                                     onPlay(ep, ticksToSeconds(ep.userData?.playbackPositionTicks))
                                 }
@@ -311,11 +312,12 @@ fun DetailScreen(
 private fun EpisodeCard(
     ep: EmbyItem,
     serverUrl: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    serverType: String = "emby"
 ) {
     var focused by remember { mutableStateOf(false) }
-    val imgUrl = remember(ep.id, serverUrl) {
-        EmbyApiClient.buildImageUrl(serverUrl, ep.id, ep.imageTags["Primary"], "Primary", 400)
+    val imgUrl = remember(ep.id, serverUrl, serverType) {
+        EmbyApiClient.buildImageUrl(serverUrl, ep.id, ep.imageTags["Primary"], "Primary", 400, serverType)
     }
     Column(modifier = Modifier.width(214.dp)) {
         Box(

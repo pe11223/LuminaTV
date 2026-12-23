@@ -11,9 +11,9 @@
 - [x] 双 ABI 独立分包发布（`armeabi-v7a` + `arm64-v8a`，单包均 `< 8 MB`）
 
 ## v1.2.0 —— 原生支持 Jellyfin
-- [ ] 新增 `JellyfinApiClient` 实现 `MediaServerClient`（无 `/emby` 路径前缀与字段差异兼容）
-- [ ] 登录/扫码页支持自动探测 Emby / Jellyfin 服务器类型
-- [ ] 复用现有 UI、拼音/模糊搜索、多季串联与播放器，保持零额外 `.so` 增量
+- [x] 新增 `JellyfinApiClient` 实现 `MediaServerClient`（无 `/emby` 路径前缀与字段差异兼容）
+- [x] 登录/扫码页支持自动探测 Emby / Jellyfin 服务器类型
+- [x] 复用现有 UI、拼音/模糊搜索、多季串联与播放器，保持零额外 `.so` 增量
 
 ## v1.3.0 —— 数据源扩展与播放细节增强
 - [ ] 视反馈接入 **Plex**（支持 TV 端 PIN 码扫码登录）或 **WebDAV / AList（OpenList）轻量目录直播**

@@ -397,7 +397,8 @@ fun PlayerScreen(
                     serverUrl = session.serverUrl,
                     itemId = currentItemId,
                     mediaSource = selectedSource,
-                    apiKey = session.accessToken
+                    apiKey = session.accessToken,
+                    serverType = session.serverType
                 )
             } else {
                 emptyList()
@@ -407,7 +408,8 @@ fun PlayerScreen(
                 itemId = currentItemId,
                 mediaSourceId = msId,
                 apiKey = session.accessToken,
-                playSessionId = psId
+                playSessionId = psId,
+                serverType = session.serverType
             )
             streamUrl = url
 

@@ -238,11 +238,8 @@ class ServerStore(private val context: Context) {
     }
 
     suspend fun updateClientIdentity(identity: String) {
-        val normalized = when (identity) {
-            "emby_tv", "infuse" -> identity
-            else -> "lumina"
-        }
-        context.dataStore.edit { it[Keys.CLIENT_IDENTITY] = normalized }
+        val valid = com.lumina.tv.data.emby.EmbyApiClient.CLIENT_IDENTITY_PROFILES.any { it.id == identity }
+        context.dataStore.edit { it[Keys.CLIENT_IDENTITY] = if (valid) identity else "lumina" }
     }
 
     suspend fun updateCacheSizeMb(mb: Int) {

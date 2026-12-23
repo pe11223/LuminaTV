@@ -40,6 +40,7 @@
 | 公网/公益服提示客户端受限或拉取全量片单被限流 | **#14 公网服兼容开关与双 ABI 分包** | `EmbyApiClient.kt` (`CLIENT_IDENTITY_PROFILES`)、`ServerStore.kt` (`LOCAL_CATALOG_SEARCH`、`CLIENT_IDENTITY`)、`SearchScreen.kt`、`app/build.gradle.kts` | 在「设置 → 公网服与兼容性」切到 **仅服务端** 搜索，或切换客户端标识（`Lumina TV` / `Emby Android` / `Infuse`） |
 | 亮背景画面 OSD 文字/徽章看不清或起播短闪 `0 KB/s` | **#15 OSD 对比度与缓冲提示优化** | `PlayerScreen.kt` (`TopOsdScrim`、`BottomOsdScrim`、`BufferingSpeedPill`)、`MediaCards.kt` (`SpecBadge` `onVideo`) | 如需微调亮度，调整遮罩色值与 `delay(350)` 阈值 |
 | 内置小键盘按键跳转/关闭焦点异常或手动登录校验失败 | **#16 手动登录表单与内置遥控器小键盘** | `TvOnScreenKeyboard.kt`、`SetupScreen.kt` (`SetupField`、`submitLogin`)、`SearchScreen.kt` (`showSoftKeyboard`) | 按返回键可退出小键盘并恢复焦点至原输入框；搜索页保留系统输入框兼容中文全拼输入 |
+| Jellyfin 路径 404、图片/外挂字幕拉取失败或客户端标识被拦截 | **#17 Jellyfin 原生支持与 8 种客户端标识** | `JellyfinApiClient.kt`、`EmbyApiClient.kt` (`apiPrefixFor`、`detectServerType`、`CLIENT_IDENTITY_PROFILES`)、`EmbyUdpDiscovery.kt`、`SettingsScreen.kt` (`FlowRow`) | 在登录页手动选择 `Jellyfin`（不要选 Emby）；确认反代子路径（如 `/jellyfin`）未误删；在设置页切换客户端标识预设 |
 
 ---
 
@@ -68,6 +69,7 @@
 14. **公网服兼容开关与双 ABI 发布（v1.1.0）** — 支持在设置页切换「本地全量片单索引 / 仅服务端搜索」与客户端标识（`Lumina TV` / `Emby Android` / `Infuse`，同步应用至 API 与 Media3 `User-Agent`）；`build.gradle.kts` 开启 `armeabi-v7a`（`6.34 MB`）与 `arm64-v8a`（`7.62 MB`）双 ABI 分包（`versionName = "1.1.0"`，单元测试 `29/29`）。
 15. **亮背景 OSD 对比度与缓冲提示优化（v1.1.1）** — 加深 `TopOsdScrim` / `BottomOsdScrim` 三段渐变与 `SpecBadge(onVideo = true)` 底色，总时长提亮为 `#E2E8F0`；`BufferingSpeedPill` 增加 `350ms` 缓冲初期防闪并在无速率采样时显示 `连接中…`（替代 `0 KB/s`）。
 16. **手动登录表单与内置遥控器小键盘（v1.1.1）** — 新增零依赖 `TvOnScreenKeyboard.kt`（含 URL 快捷胶囊、大小写/符号切换与紧凑搜索模式）；`SetupScreen` 升级为「局域网自动发现 + 直接手动登录表单 + 右侧二维码/小键盘切换」；`SearchScreen` 同步集成紧凑小键盘用于快速输入拼音首字母（APK 增量仅 `+0.01 MB`）。
+17. **原生 Jellyfin 支持与 8 种客户端标识（v1.2.0）** — 新增 `JellyfinApiClient`，支持自动探测 `Emby / Jellyfin` 与双协议 UDP 7359 发现；全链路图片/播放/外挂字幕支持按 `serverType` 动态切换 `/emby` 与无前缀路径，并兼容 `/jellyfin` 反代子路径；设置页扩展至 8 种常用客户端标识预设（`FlowRow` 自动换行），零额外 `.so` 增量。
 
 ---
 

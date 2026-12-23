@@ -4,6 +4,8 @@ import android.os.StatFs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +67,7 @@ fun formatStorageBytes(bytes: Long): String {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     session: ServerSession,
@@ -122,10 +125,11 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(22.dp))
 
-        SettingsGroup("Emby 服务器（已保存 ${savedSessions.size.coerceAtLeast(1)} 个）") {
+        SettingsGroup("媒体服务器（Emby / Jellyfin · 已保存 ${savedSessions.size.coerceAtLeast(1)} 个）") {
             val listToShow = if (savedSessions.isNotEmpty()) savedSessions else listOf(session)
             listToShow.forEachIndexed { idx, srv ->
                 val isActive = srv.sessionKey == session.sessionKey
+                val typeLabel = if (srv.serverType.equals("jellyfin", ignoreCase = true)) "Jellyfin" else "Emby"
                 if (idx > 0) Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -142,6 +146,12 @@ fun SettingsScreen(
                                 color = LuminaColors.TextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = typeLabel,
+                                color = Color(0xFF93C5FD),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
                             )
                             if (isActive) {
                                 Text(
@@ -241,20 +251,20 @@ fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                    Text("客户端标识（User-Agent）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "当前：${EmbyApiClient.profileFor(prefs.clientIdentity).clientName}（部分公网服会校验客户端标识）",
-                        color = LuminaColors.TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text("客户端标识（User-Agent）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "当前：${EmbyApiClient.profileFor(prefs.clientIdentity).clientName}（部分公网服会校验客户端标识，支持 8 种常用预设）",
+                    color = LuminaColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     EmbyApiClient.CLIENT_IDENTITY_PROFILES.forEach { profile ->
                         LuminaButton(
                             text = profile.displayName,

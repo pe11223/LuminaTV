@@ -9,6 +9,7 @@ import com.lumina.tv.data.emby.MediaStream
 import com.lumina.tv.data.emby.PlaybackProgressBody
 import com.lumina.tv.data.emby.PlaybackStartBody
 import com.lumina.tv.data.emby.PlaybackStopBody
+import com.lumina.tv.data.emby.PublicServerInfo
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.emby.UserData
 import com.lumina.tv.data.emby.deduplicateResumeItems
@@ -277,5 +278,58 @@ class EmbyApiParsingTest {
         assertEquals("Emby for Android", EmbyApiClient.profileFor("emby_tv").clientName)
         assertEquals("Infuse", EmbyApiClient.profileFor("infuse").clientName)
         assertEquals("Lumina TV", EmbyApiClient.profileFor("unknown").clientName)
+    }
+
+    @Test
+    fun buildsJellyfinUrlsWithoutEmbyPrefixAndPreservesSubpath() {
+        assertEquals("https://host.com/jellyfin", EmbyApiClient.normalizeServerUrl("https://host.com/jellyfin/", serverType = "jellyfin"))
+        assertEquals("https://host.com/emby", EmbyApiClient.normalizeServerUrl("https://host.com/emby/", serverType = "jellyfin"))
+
+        val streamUrl = EmbyApiClient.buildDirectStreamUrl(
+            serverUrl = "https://host.com/jellyfin/",
+            itemId = "jf100",
+            mediaSourceId = "ms1",
+            apiKey = "jf_key",
+            serverType = "jellyfin"
+        )
+        assertTrue(streamUrl.startsWith("https://host.com/jellyfin/Videos/jf100/stream?"))
+        assertFalse(streamUrl.contains("/emby/"))
+
+        val imgUrl = EmbyApiClient.buildImageUrl(
+            serverUrl = "https://host.com/jellyfin",
+            itemId = "jf100",
+            tag = "t1",
+            serverType = "jellyfin"
+        )
+        assertTrue(imgUrl.startsWith("https://host.com/jellyfin/Items/jf100/Images/Primary?"))
+        assertFalse(imgUrl.contains("/emby/"))
+
+        val ms = MediaSource(
+            id = "ms1",
+            mediaStreams = listOf(
+                MediaStream(index = 2, type = "Subtitle", codec = "ass", language = "chi", isExternal = true, deliveryUrl = "/Videos/jf100/ms1/Subtitles/2/Stream.ass")
+            )
+        )
+        val subs = EmbyApiClient.buildExternalSubtitles("https://host.com/jellyfin", "jf100", ms, "jf_key", serverType = "jellyfin")
+        assertEquals(1, subs.size)
+        assertTrue(subs[0].url.startsWith("https://host.com/jellyfin/Videos/jf100/ms1/Subtitles/2/Stream.ass?"))
+        assertFalse(subs[0].url.contains("/emby/"))
+    }
+
+    @Test
+    fun parsesPublicServerInfoAndAllClientIdentityProfiles() {
+        val jfInfo = json.decodeFromString<PublicServerInfo>("""{"ProductName":"Jellyfin Server","ServerName":"Home JF","Version":"10.10.3"}""")
+        assertEquals("Jellyfin Server", jfInfo.productName)
+        assertEquals("Home JF", jfInfo.serverName)
+
+        val embyInfo = json.decodeFromString<PublicServerInfo>("""{"ProductName":"Emby Server","ServerName":"Home Emby","Version":"4.10.3.0"}""")
+        assertEquals("Emby Server", embyInfo.productName)
+
+        assertEquals(8, EmbyApiClient.CLIENT_IDENTITY_PROFILES.size)
+        val expectedIds = listOf("lumina", "emby_tv", "emby_android_tv", "jellyfin_tv", "infuse", "vidhub", "senplayer", "yamby")
+        assertEquals(expectedIds, EmbyApiClient.CLIENT_IDENTITY_PROFILES.map { it.id })
+        for (id in expectedIds) {
+            assertEquals(id, EmbyApiClient.profileFor(id).id)
+        }
     }
 }

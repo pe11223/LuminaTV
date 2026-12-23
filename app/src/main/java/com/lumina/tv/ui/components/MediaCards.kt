@@ -91,15 +91,16 @@ fun ContinueCard(
     serverUrl: String,
     onFocused: () -> Unit,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverType: String = "emby"
 ) {
     var focused by remember { mutableStateOf(false) }
     val backdropTarget = item.primaryBackdropTarget
-    val imgUrl = remember(item.id, serverUrl) {
+    val imgUrl = remember(item.id, serverUrl, serverType) {
         if (backdropTarget != null) {
-            EmbyApiClient.buildImageUrl(serverUrl, backdropTarget.first, backdropTarget.second, "Backdrop", 480)
+            EmbyApiClient.buildImageUrl(serverUrl, backdropTarget.first, backdropTarget.second, "Backdrop", 480, serverType)
         } else {
-            EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 480)
+            EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 480, serverType)
         }
     }
 
@@ -183,11 +184,12 @@ fun LibraryCard(
     item: EmbyItem,
     serverUrl: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    serverType: String = "emby"
 ) {
     var focused by remember { mutableStateOf(false) }
-    val imgUrl = remember(item.id, serverUrl) {
-        EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 420)
+    val imgUrl = remember(item.id, serverUrl, serverType) {
+        EmbyApiClient.buildImageUrl(serverUrl, item.id, item.imageTags["Primary"], "Primary", 420, serverType)
     }
 
     Box(
@@ -232,12 +234,13 @@ fun PosterCard(
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    serverType: String = "emby"
 ) {
     var focused by remember { mutableStateOf(false) }
-    val imgUrl = remember(item.id, serverUrl) {
+    val imgUrl = remember(item.id, serverUrl, serverType) {
         val tag = item.imageTags["Primary"] ?: item.seriesPrimaryImageTag
-        EmbyApiClient.buildImageUrl(serverUrl, item.id, tag, "Primary", 360)
+        EmbyApiClient.buildImageUrl(serverUrl, item.id, tag, "Primary", 360, serverType)
     }
 
     Column(modifier = modifier.width(142.dp)) {

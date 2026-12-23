@@ -210,10 +210,18 @@ data class PlaybackStopBody(
 )
 
 @Serializable
+data class PublicServerInfo(
+    @SerialName("ProductName") val productName: String = "",
+    @SerialName("ServerName") val serverName: String = "",
+    @SerialName("Version") val version: String = ""
+)
+
+@Serializable
 data class DiscoveredServer(
     @SerialName("Address") val address: String = "",
     @SerialName("Id") val id: String = "",
-    @SerialName("Name") val name: String = ""
+    @SerialName("Name") val name: String = "",
+    val serverType: String = "emby"
 )
 
 @Serializable

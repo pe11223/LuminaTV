@@ -500,6 +500,7 @@ fun SearchScreen(
                     PosterCard(
                         item = item,
                         serverUrl = session.serverUrl,
+                        serverType = session.serverType,
                         focusRequester = if (item.id == vm.lastClickedItemId) restoreFocus else null,
                         onFocused = {
                             if (item.id == vm.lastClickedItemId) restoredFocused = true
@@ -543,6 +544,7 @@ fun SearchScreen(
                         PosterCard(
                             item = item,
                             serverUrl = session.serverUrl,
+                            serverType = session.serverType,
                             focusRequester = if (item.id == vm.lastClickedItemId) restoreFocus else null,
                             onFocused = {
                                 if (item.id == vm.lastClickedItemId) restoredFocused = true
