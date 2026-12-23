@@ -490,8 +490,8 @@ class EmbyApiClient(
                 id = "lumina",
                 displayName = "Lumina TV",
                 clientName = "Lumina TV",
-                version = "1.2.0",
-                userAgent = "LuminaTV/1.2.0 (Android TV)"
+                version = "1.3.0",
+                userAgent = "LuminaTV/1.3.0 (Android TV)"
             ),
             ClientIdentityProfile(
                 id = "emby_tv",
