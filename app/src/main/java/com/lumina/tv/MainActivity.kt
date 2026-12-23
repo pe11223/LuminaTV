@@ -22,6 +22,7 @@ import androidx.navigation.navArgument
 import com.lumina.tv.data.emby.ticksToSeconds
 import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.ui.screens.detail.DetailScreen
+import com.lumina.tv.ui.screens.discover.DiscoverScreen
 import com.lumina.tv.ui.screens.home.HomeScreen
 import com.lumina.tv.ui.screens.library.LibrariesScreen
 import com.lumina.tv.ui.screens.library.LibraryGridScreen
@@ -119,6 +120,9 @@ class MainActivity : ComponentActivity() {
                                     val encName = URLEncoder.encode(lib.name, "UTF-8")
                                     nav.navigate("library/${lib.id}/$encName")
                                 },
+                                onOpenDiscover = {
+                                    nav.navigate("discover")
+                                },
                                 onOpenSearch = {
                                     nav.navigate("search")
                                 },
@@ -136,6 +140,15 @@ class MainActivity : ComponentActivity() {
                                     val encName = URLEncoder.encode(lib.name, "UTF-8")
                                     nav.navigate("library/${lib.id}/$encName")
                                 },
+                                onBack = { nav.popBackStack() }
+                            )
+                        }
+
+                        composable("discover") {
+                            DiscoverScreen(
+                                session = activeSession,
+                                embyApi = app.embyApi,
+                                onOpenDetail = { item -> nav.navigate("detail/${item.id}") },
                                 onBack = { nav.popBackStack() }
                             )
                         }

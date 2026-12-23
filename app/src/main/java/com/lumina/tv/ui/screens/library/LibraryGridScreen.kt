@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +40,7 @@ import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
+import com.lumina.tv.ui.screens.discover.DiscoverFilterChip
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import kotlinx.coroutines.delay
@@ -48,6 +51,11 @@ class LibraryGridViewModel : ViewModel() {
     var total by mutableIntStateOf(0)
     var loading by mutableStateOf(true)
     var sortMode by mutableStateOf("DateCreated") // DateCreated, SortName, ProductionYear
+    var genres by mutableStateOf<List<String>>(emptyList())
+    var tags by mutableStateOf<List<String>>(emptyList())
+    var selectedGenre by mutableStateOf<String?>(null)
+    var selectedTag by mutableStateOf<String?>(null)
+    var filtersLoadedForLibrary: String? = null
     var loadedKey: String? = null
     var lastClickedItemId by mutableStateOf<String?>(null)
     var pendingFocusRestore by mutableStateOf(false)
@@ -75,15 +83,17 @@ fun LibraryGridScreen(
     )
 
     fun load(reset: Boolean = true) {
-        val targetKey = "$libraryId:${vm.sortMode}"
+        val targetKey = "$libraryId:${vm.sortMode}:${vm.selectedGenre}:${vm.selectedTag}"
         scope.launch {
             vm.loading = true
             val start = if (reset) 0 else vm.items.size
             val order = if (vm.sortMode == "SortName") "Ascending" else "Descending"
             runCatching {
-                embyApi.getLibraryItems(
+                embyApi.getFilteredItems(
                     session = session,
                     parentId = libraryId,
+                    genre = vm.selectedGenre,
+                    tag = vm.selectedTag,
                     startIndex = start,
                     limit = 50,
                     sortBy = "${vm.sortMode},SortName",
@@ -98,9 +108,7 @@ fun LibraryGridScreen(
         }
     }
 
-    fun selectSort(mode: String) {
-        if (vm.sortMode == mode) return
-        vm.sortMode = mode
+    fun resetSelectionAndScroll() {
         vm.lastClickedItemId = null
         vm.pendingFocusRestore = false
         vm.savedScrollIndex = 0
@@ -108,8 +116,27 @@ fun LibraryGridScreen(
         scope.launch { gridState.scrollToItem(0) }
     }
 
-    LaunchedEffect(libraryId, vm.sortMode) {
-        val key = "$libraryId:${vm.sortMode}"
+    fun selectSort(mode: String) {
+        if (vm.sortMode == mode) return
+        vm.sortMode = mode
+        resetSelectionAndScroll()
+    }
+
+    LaunchedEffect(libraryId) {
+        if (vm.filtersLoadedForLibrary != libraryId) {
+            val filters = runCatching {
+                embyApi.getMediaFilters(session, parentId = libraryId)
+            }.getOrNull()
+            if (filters != null) {
+                vm.genres = filters.genres
+                vm.tags = filters.tags
+                vm.filtersLoadedForLibrary = libraryId
+            }
+        }
+    }
+
+    LaunchedEffect(libraryId, vm.sortMode, vm.selectedGenre, vm.selectedTag) {
+        val key = "$libraryId:${vm.sortMode}:${vm.selectedGenre}:${vm.selectedTag}"
         if (vm.loadedKey != key) {
             load(reset = true)
         }
@@ -177,7 +204,85 @@ fun LibraryGridScreen(
             }
         }
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(12.dp))
+
+        if (vm.genres.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("类型", color = LuminaColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    item(key = "lib_genre_all") {
+                        DiscoverFilterChip(
+                            text = "全部",
+                            selected = vm.selectedGenre == null,
+                            onClick = {
+                                if (vm.selectedGenre != null) {
+                                    vm.selectedGenre = null
+                                    resetSelectionAndScroll()
+                                }
+                            }
+                        )
+                    }
+                    items(vm.genres, key = { "lib_genre_$it" }) { genre ->
+                        DiscoverFilterChip(
+                            text = genre,
+                            selected = vm.selectedGenre == genre,
+                            onClick = {
+                                vm.selectedGenre = if (vm.selectedGenre == genre) null else genre
+                                resetSelectionAndScroll()
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (vm.tags.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("标签", color = LuminaColors.TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    item(key = "lib_tag_all") {
+                        DiscoverFilterChip(
+                            text = "全部",
+                            selected = vm.selectedTag == null,
+                            onClick = {
+                                if (vm.selectedTag != null) {
+                                    vm.selectedTag = null
+                                    resetSelectionAndScroll()
+                                }
+                            }
+                        )
+                    }
+                    items(vm.tags, key = { "lib_tag_$it" }) { tag ->
+                        DiscoverFilterChip(
+                            text = tag,
+                            selected = vm.selectedTag == tag,
+                            onClick = {
+                                vm.selectedTag = if (vm.selectedTag == tag) null else tag
+                                resetSelectionAndScroll()
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Spacer(Modifier.height(6.dp))
 
         if (vm.loading && vm.items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
