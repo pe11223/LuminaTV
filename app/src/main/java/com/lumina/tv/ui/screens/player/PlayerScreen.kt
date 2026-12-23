@@ -37,17 +37,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.Forward30
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay30
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Subtitles
+import com.lumina.tv.ui.icons.LuminaIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -893,7 +883,7 @@ fun PlayerScreen(
                         ) {
                         val playLabel = if (playState.isPlaying) "暂停" else "播放"
                         OsdCircleButton(
-                            icon = if (playState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            icon = if (playState.isPlaying) LuminaIcons.Pause else LuminaIcons.PlayArrow,
                             contentDescription = playLabel,
                             primary = true,
                             enabled = bottomEnabled,
@@ -902,7 +892,7 @@ fun PlayerScreen(
                             onClick = { controller.togglePause(); touchOsd() }
                         )
                         OsdCircleButton(
-                            icon = Icons.Rounded.Replay30,
+                            icon = LuminaIcons.Replay30,
                             contentDescription = "快退 30s",
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(rewindBtnFocus),
@@ -910,7 +900,7 @@ fun PlayerScreen(
                             onClick = { queueRelativeSeek(-30.0); touchOsd() }
                         )
                         OsdCircleButton(
-                            icon = Icons.Rounded.Forward30,
+                            icon = LuminaIcons.Forward30,
                             contentDescription = "快进 30s",
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(forwardBtnFocus),
@@ -924,7 +914,7 @@ fun PlayerScreen(
                                 "选集 (${allSeriesEpisodes.size})"
                             }
                             OsdCircleButton(
-                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                icon = LuminaIcons.PlaylistPlay,
                                 contentDescription = epLabel,
                                 enabled = bottomEnabled,
                                 modifier = Modifier.focusRequester(episodesBtnFocus),
@@ -938,7 +928,7 @@ fun PlayerScreen(
                         }
                         val skipLabel = if (skipEnabled) "片头片尾 · 开" else "片头片尾 · 关"
                         OsdCircleButton(
-                            icon = Icons.Rounded.SkipNext,
+                            icon = LuminaIcons.SkipNext,
                             contentDescription = skipLabel,
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(skipBtnFocus),
@@ -951,7 +941,7 @@ fun PlayerScreen(
                         )
                         val subLabel = "字幕 (${playState.subtitleTracks.size})"
                         OsdCircleButton(
-                            icon = Icons.Rounded.Subtitles,
+                            icon = LuminaIcons.Subtitles,
                             contentDescription = subLabel,
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(subBtnFocus),
@@ -964,7 +954,7 @@ fun PlayerScreen(
                         )
                         val audioLabel = "音轨 (${playState.audioTracks.size})"
                         OsdCircleButton(
-                            icon = Icons.Rounded.Audiotrack,
+                            icon = LuminaIcons.Audiotrack,
                             contentDescription = audioLabel,
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(audioBtnFocus),
@@ -977,7 +967,7 @@ fun PlayerScreen(
                         )
                         val speedLabel = "倍速 ${playState.speed}x"
                         OsdCircleButton(
-                            icon = Icons.Rounded.Speed,
+                            icon = LuminaIcons.Speed,
                             contentDescription = speedLabel,
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(speedBtnFocus),
@@ -989,7 +979,7 @@ fun PlayerScreen(
                             }
                         )
                         OsdCircleButton(
-                            icon = Icons.Rounded.Info,
+                            icon = LuminaIcons.Info,
                             contentDescription = "播放信息",
                             enabled = bottomEnabled,
                             modifier = Modifier.focusRequester(infoBtnFocus),
