@@ -20,6 +20,20 @@ interface MediaServerClient {
     suspend fun getViews(session: ServerSession): List<EmbyItem>
     suspend fun getResumeItems(session: ServerSession, limit: Int = 16): List<EmbyItem>
     suspend fun getLatestItems(session: ServerSession, limit: Int = 20): List<EmbyItem>
+    suspend fun getRecommendedItems(session: ServerSession, limit: Int = 18): List<EmbyItem>
+    suspend fun getRandomDiscoverItems(session: ServerSession, limit: Int = 18): List<EmbyItem>
+    suspend fun getFavoriteItems(session: ServerSession, limit: Int = 18): List<EmbyItem>
+    suspend fun getMediaFilters(session: ServerSession, parentId: String? = null): MediaFilters
+    suspend fun getFilteredItems(
+        session: ServerSession,
+        parentId: String? = null,
+        genre: String? = null,
+        tag: String? = null,
+        startIndex: Int = 0,
+        limit: Int = 50,
+        sortBy: String = "DateCreated,SortName",
+        sortOrder: String = "Descending"
+    ): EmbyItemsResponse
     suspend fun getLibraryItems(
         session: ServerSession,
         parentId: String,

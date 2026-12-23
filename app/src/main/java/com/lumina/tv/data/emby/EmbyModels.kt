@@ -39,6 +39,12 @@ data class UserDto(
 )
 
 @Serializable
+data class MediaFilters(
+    @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("Tags") val tags: List<String> = emptyList()
+)
+
+@Serializable
 data class EmbyItemsResponse(
     @SerialName("Items") val items: List<EmbyItem> = emptyList(),
     @SerialName("TotalRecordCount") val totalRecordCount: Int = 0
@@ -68,6 +74,7 @@ data class EmbyItem(
     @SerialName("UserData") val userData: UserData? = null,
     @SerialName("MediaSources") val mediaSources: List<MediaSource> = emptyList(),
     @SerialName("Genres") val genres: List<String> = emptyList(),
+    @SerialName("Tags") val tags: List<String> = emptyList(),
     @SerialName("Chapters") val chapters: List<EmbyChapter> = emptyList()
 ) {
     val episodeBadge: String?

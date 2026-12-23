@@ -4,6 +4,7 @@ import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyChapter
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.EmbyItemsResponse
+import com.lumina.tv.data.emby.MediaFilters
 import com.lumina.tv.data.emby.MediaSource
 import com.lumina.tv.data.emby.MediaStream
 import com.lumina.tv.data.emby.PlaybackProgressBody
@@ -331,5 +332,37 @@ class EmbyApiParsingTest {
         for (id in expectedIds) {
             assertEquals(id, EmbyApiClient.profileFor(id).id)
         }
+    }
+
+    @Test
+    fun parsesMediaFiltersAndBuildsEncodedFilteredItemsPath() {
+        val rawFilters = """{"Genres":["动画","奇幻","Action"],"Tags":["4K","HDR","收藏精选"]}"""
+        val filters = json.decodeFromString<MediaFilters>(rawFilters)
+        assertEquals(listOf("动画", "奇幻", "Action"), filters.genres)
+        assertEquals(listOf("4K", "HDR", "收藏精选"), filters.tags)
+
+        val encodedGenre = java.net.URLEncoder.encode("动画", "UTF-8")
+        val encodedTag = java.net.URLEncoder.encode("奇幻", "UTF-8")
+        val fullPath = EmbyApiClient.buildFilteredItemsPath(
+            userId = "u1",
+            parentId = "lib42",
+            genre = "动画",
+            tag = "奇幻",
+            startIndex = 50,
+            limit = 50,
+            sortBy = "CommunityRating,SortName",
+            sortOrder = "Descending"
+        )
+        assertTrue(fullPath.startsWith("/Users/u1/Items?Recursive=true&IncludeItemTypes=Movie,Series"))
+        assertTrue(fullPath.contains("&ParentId=lib42"))
+        assertTrue(fullPath.contains("&Genres=$encodedGenre"))
+        assertTrue(fullPath.contains("&Tags=$encodedTag"))
+        assertTrue(fullPath.contains("&StartIndex=50&Limit=50"))
+        assertTrue(fullPath.contains("&SortBy=CommunityRating,SortName&SortOrder=Descending"))
+
+        val minimalPath = EmbyApiClient.buildFilteredItemsPath(userId = "u1")
+        assertFalse(minimalPath.contains("ParentId="))
+        assertFalse(minimalPath.contains("Genres="))
+        assertFalse(minimalPath.contains("Tags="))
     }
 }

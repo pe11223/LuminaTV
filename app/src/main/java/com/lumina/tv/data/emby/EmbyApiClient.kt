@@ -219,7 +219,92 @@ class EmbyApiClient(
         getJson<List<EmbyItem>>(
             session,
             "/Users/${session.userId}/Items/Latest?Limit=$limit" +
-                "&Fields=Overview,MediaSources,Genres,UserData&IncludeItemTypes=Movie,Series"
+                "&Fields=Overview,MediaSources,Genres,Tags,UserData&IncludeItemTypes=Movie,Series"
+        )
+
+    override suspend fun getRecommendedItems(session: ServerSession, limit: Int): List<EmbyItem> {
+        val primary = getJson<EmbyItemsResponse>(
+            session,
+            "/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                "&SortBy=CommunityRating,DateCreated&SortOrder=Descending&MinCommunityRating=7.0" +
+                "&Limit=$limit&Fields=Overview,Genres,Tags,UserData,ProductionYear,MediaSources"
+        ).items
+        if (primary.size >= 6) return primary
+        return getJson<EmbyItemsResponse>(
+            session,
+            "/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                "&SortBy=CommunityRating,DateCreated&SortOrder=Descending" +
+                "&Limit=$limit&Fields=Overview,Genres,Tags,UserData,ProductionYear,MediaSources"
+        ).items
+    }
+
+    override suspend fun getRandomDiscoverItems(session: ServerSession, limit: Int): List<EmbyItem> =
+        getJson<EmbyItemsResponse>(
+            session,
+            "/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                "&SortBy=Random&Limit=$limit&Fields=Overview,Genres,Tags,UserData,ProductionYear,MediaSources"
+        ).items
+
+    override suspend fun getFavoriteItems(session: ServerSession, limit: Int): List<EmbyItem> =
+        getJson<EmbyItemsResponse>(
+            session,
+            "/Users/${session.userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series" +
+                "&Filters=IsFavorite&SortBy=DateCreated&SortOrder=Descending" +
+                "&Limit=$limit&Fields=Overview,Genres,Tags,UserData,ProductionYear"
+        ).items
+
+    override suspend fun getMediaFilters(session: ServerSession, parentId: String?): MediaFilters {
+        val parentQuery = parentId?.takeIf { it.isNotBlank() }?.let {
+            "&ParentId=${java.net.URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        val parsed = runCatching {
+            getJson<MediaFilters>(
+                session,
+                "/Items/Filters?UserId=${session.userId}&Recursive=true" +
+                    "&IncludeItemTypes=Movie,Series$parentQuery"
+            )
+        }.getOrDefault(MediaFilters())
+
+        val genres = if (parsed.genres.isNotEmpty()) {
+            parsed.genres
+        } else {
+            runCatching {
+                getJson<EmbyItemsResponse>(
+                    session,
+                    "/Genres?UserId=${session.userId}&Recursive=true" +
+                        "&IncludeItemTypes=Movie,Series&SortBy=SortName&SortOrder=Ascending$parentQuery"
+                ).items.map { it.name }
+            }.getOrDefault(emptyList())
+        }
+
+        return MediaFilters(
+            genres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+            tags = parsed.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        )
+    }
+
+    override suspend fun getFilteredItems(
+        session: ServerSession,
+        parentId: String?,
+        genre: String?,
+        tag: String?,
+        startIndex: Int,
+        limit: Int,
+        sortBy: String,
+        sortOrder: String
+    ): EmbyItemsResponse =
+        getJson(
+            session,
+            buildFilteredItemsPath(
+                userId = session.userId,
+                parentId = parentId,
+                genre = genre,
+                tag = tag,
+                startIndex = startIndex,
+                limit = limit,
+                sortBy = sortBy,
+                sortOrder = sortOrder
+            )
         )
 
     override suspend fun getLibraryItems(
@@ -229,13 +314,16 @@ class EmbyApiClient(
         limit: Int,
         sortBy: String,
         sortOrder: String
-    ): EmbyItemsResponse =
-        getJson(
-            session,
-            "/Users/${session.userId}/Items?ParentId=$parentId&Recursive=true" +
-                "&IncludeItemTypes=Movie,Series&StartIndex=$startIndex&Limit=$limit" +
-                "&SortBy=$sortBy&SortOrder=$sortOrder&Fields=Overview,Genres,UserData,ProductionYear"
-        )
+    ): EmbyItemsResponse = getFilteredItems(
+        session = session,
+        parentId = parentId,
+        genre = null,
+        tag = null,
+        startIndex = startIndex,
+        limit = limit,
+        sortBy = sortBy,
+        sortOrder = sortOrder
+    )
 
     /**
      * Loads the lightweight Movie/Series catalog from the local Emby/Jellyfin server for instant
@@ -458,6 +546,34 @@ class EmbyApiClient(
 
         fun profileFor(id: String): ClientIdentityProfile =
             CLIENT_IDENTITY_PROFILES.firstOrNull { it.id == id } ?: CLIENT_IDENTITY_PROFILES.first()
+
+        fun buildFilteredItemsPath(
+            userId: String,
+            parentId: String? = null,
+            genre: String? = null,
+            tag: String? = null,
+            startIndex: Int = 0,
+            limit: Int = 50,
+            sortBy: String = "DateCreated,SortName",
+            sortOrder: String = "Descending"
+        ): String {
+            val sb = StringBuilder("/Users/$userId/Items?Recursive=true&IncludeItemTypes=Movie,Series")
+            if (!parentId.isNullOrBlank()) {
+                sb.append("&ParentId=").append(java.net.URLEncoder.encode(parentId.trim(), "UTF-8"))
+            }
+            if (!genre.isNullOrBlank()) {
+                sb.append("&Genres=").append(java.net.URLEncoder.encode(genre.trim(), "UTF-8"))
+            }
+            if (!tag.isNullOrBlank()) {
+                sb.append("&Tags=").append(java.net.URLEncoder.encode(tag.trim(), "UTF-8"))
+            }
+            sb.append("&StartIndex=").append(startIndex)
+            sb.append("&Limit=").append(limit)
+            sb.append("&SortBy=").append(sortBy)
+            sb.append("&SortOrder=").append(sortOrder)
+            sb.append("&Fields=Overview,Genres,Tags,UserData,ProductionYear")
+            return sb.toString()
+        }
 
         fun apiPrefixFor(serverType: String): String =
             if (serverType.equals("jellyfin", ignoreCase = true)) "" else "/emby"
