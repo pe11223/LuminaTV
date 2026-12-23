@@ -61,11 +61,17 @@ private val PosterCardScrim = Brush.verticalGradient(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun SpecBadge(text: String, accent: Boolean = false) {
+fun SpecBadge(text: String, accent: Boolean = false, onVideo: Boolean = false) {
+    val bg = when {
+        onVideo && accent -> Color(0xCC0B1F33)
+        onVideo -> Color(0x990B0E14)
+        accent -> LuminaColors.AccentSoft
+        else -> Color(0x33FFFFFF)
+    }
     Box(
         modifier = Modifier
             .clip(BadgeShape6)
-            .background(if (accent) LuminaColors.AccentSoft else Color(0x33FFFFFF))
+            .background(bg)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(

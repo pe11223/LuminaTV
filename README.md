@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v1.1.0-38BDF8?style=flat-square" alt="Release v1.1.0" />
-  <img src="https://img.shields.io/badge/APK-6.34%20MB%20%7C%207.62%20MB-FBBF24?style=flat-square" alt="APK Size" />
+  <img src="https://img.shields.io/badge/Release-v1.1.1-38BDF8?style=flat-square" alt="Release v1.1.1" />
+  <img src="https://img.shields.io/badge/APK-6.35%20MB%20%7C%207.63%20MB-FBBF24?style=flat-square" alt="APK Size" />
   <img src="https://img.shields.io/badge/Android%20TV-API%2026%2B-34D399?style=flat-square" alt="API 26+" />
   <img src="https://img.shields.io/badge/Media3-1.9.2-38BDF8?style=flat-square" alt="Media3" />
   <img src="https://img.shields.io/badge/libass-0.5.1-0EA5E9?style=flat-square" alt="libass" />
@@ -24,7 +24,7 @@
 
 | 核心优势 | 说明 |
 | :--- | :--- |
-| **体量极小** | 移除臃肿的第三方解码内核并启用 R8 混淆与资源裁剪，`armeabi-v7a` 安装包仅 **6.34 MB**（`arm64-v8a` 仅 **7.62 MB**），对 4 GB / 8 GB 小存储电视极度友好。 |
+| **体量极小** | 移除臃肿的第三方解码内核并启用 R8 混淆与资源裁剪，`armeabi-v7a` 安装包仅 **6.35 MB**（`arm64-v8a` 仅 **7.63 MB**），对 4 GB / 8 GB 小存储电视极度友好。 |
 | **性能极高** | Media3 零拷贝硬解直出 `SurfaceView`、`libass` OpenGL 独立线程渲染字幕、高频播放进度与 UI 整页状态彻底解耦，播放时 UI 几乎零重组。 |
 | **适配极强** | 同时提供 **32 位 `armeabi-v7a`** 与 **64 位 `arm64-v8a`** 分包，覆盖 **Android 8.0+ (API 26+)** 与 **1.5 GB RAM** 入门级智能电视；全面兼容局域网及公网反代 Emby 服务器、复杂特效 ASS 字幕、外挂字幕、MKV `zlib` 压缩字幕与网盘 `.strm` 直链。 |
 
@@ -32,7 +32,7 @@
 
 | 指标 | 实测表现 |
 | :--- | :--- |
-| 安装包体积（Release APK） | `armeabi-v7a` **`6.34 MB`** / `arm64-v8a` **`7.62 MB`**（较重构前 `26.71 MB` 缩减超 **71%–76%**） |
+| 安装包体积（Release APK） | `armeabi-v7a` **`6.35 MB`** / `arm64-v8a` **`7.63 MB`**（较重构前 `26.71 MB` 缩减超 **71%–76%**） |
 | 首页内存占用（`Total PSS`） | **`~43 MB`**（Java Heap `4.3 MB` / Native Heap `8.9 MB`） |
 | 播放期 `Native Heap` | **`9.9–11.3 MB`**（较优化前 `21.8 MB` 下降约 **50%**） |
 | 稳态播放 UI 渲染（`6s`） | **仅 8 帧**（50 分位 `12ms`，99 分位从 `200ms` 降至 **`44ms`**） |
@@ -73,21 +73,21 @@
 - **精准焦点记忆**：关闭播放器侧边面板后保留原按钮焦点；从媒体库或搜索页进入详情/播放再返回时，光标精确恢复至原海报卡片。
 - **跳过片头片尾**：优先识别 Emby 章节/片头标记，无标记时支持全局与单剧自定义时长。
 - **防误触退出**：全屏播放双击返回键退出剧集，首页按返回弹出退出确认弹窗。
-- **局域网扫码配置**：支持 UDP 自动发现 Emby 服务器与手机扫码填写登录信息。
+- **三种登录方式 + 内置遥控器小键盘**：支持局域网 UDP 自动发现（一键填入地址）、**直接手动输入登录** 与手机/电脑扫码免打字快连；登录页与搜索页均内置零依赖轻量遥控器小键盘（含 `http://`、`https://`、`192.168.`、`:8096` 等快捷胶囊与大小写/符号切换），避免老旧电视系统输入法遮挡或卡焦点。
 - **存储可视与可控**：共享 `OkHttp` 连接池降低建连开销；设置页实时显示总缓存与海报缓存占用，支持一键清理。
 
 ---
 
 ## 安装
 
-1. 前往 [Releases](https://github.com/pe11223/LuminaTV/releases) 按设备架构下载对应的 **v1.1.0** 安装包：
-   - **`LuminaTV-v1.1.0-armeabi-v7a-release.apk`**（`6.34 MB`）：适配大多数 32 位 / 老旧智能电视（推荐不确定时优先选此包）。
-   - **`LuminaTV-v1.1.0-arm64-v8a-release.apk`**（`7.62 MB`）：适配新款 64 位 Android TV / 电视盒子。
+1. 前往 [Releases](https://github.com/pe11223/LuminaTV/releases) 按设备架构下载对应的 **v1.1.1** 安装包：
+   - **`LuminaTV-v1.1.1-armeabi-v7a-release.apk`**（`6.35 MB`）：适配大多数 32 位 / 老旧智能电视（推荐不确定时优先选此包）。
+   - **`LuminaTV-v1.1.1-arm64-v8a-release.apk`**（`7.63 MB`）：适配新款 64 位 Android TV / 电视盒子。
 2. 在电视设置中开启 **ADB 调试**，推荐使用 `adb push` + `pm install` 推送安装（比流式 `adb install` 更稳定）：
 
 ```powershell
 adb connect <电视IP>:5555
-adb -s <电视IP>:5555 push LuminaTV-v1.1.0-armeabi-v7a-release.apk /data/local/tmp/lumina.apk
+adb -s <电视IP>:5555 push LuminaTV-v1.1.1-armeabi-v7a-release.apk /data/local/tmp/lumina.apk
 adb -s <电视IP>:5555 shell pm install -r /data/local/tmp/lumina.apk
 adb -s <电视IP>:5555 shell rm -f /data/local/tmp/lumina.apk
 ```

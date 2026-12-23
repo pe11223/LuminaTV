@@ -38,6 +38,8 @@
 | 升级后登录态丢失、多服务器切换或删除异常 | **#12 多服务器会话与旧版迁移** | `ServerStore.kt` (`SAVED_SESSIONS_JSON`、`ACTIVE_SESSION_ID`、`readSessionsWithFallback`)、`SettingsScreen.kt`、`MainActivity.kt` (`add_server`) | 旧版单会话键仍同步写入；若多会话 JSON 解析失败会自动回退读取旧版单会话 |
 | 外挂 `.ass/.srt/.vtt` 字幕未显示或拉取 401/404 | **#13 外挂字幕动态挂载** | `EmbyModels.kt` (`isExternal`、`deliveryUrl`)、`EmbyApiClient.kt` (`buildExternalSubtitles`)、`ExoPlayerController.kt`、`PlayerScreen.kt` | 仅挂载文本字幕（自动跳过 `pgssub`/`dvdsub`）；确认 `api_key` 与相对路径解析正确 |
 | 公网/公益服提示客户端受限或拉取全量片单被限流 | **#14 公网服兼容开关与双 ABI 分包** | `EmbyApiClient.kt` (`CLIENT_IDENTITY_PROFILES`)、`ServerStore.kt` (`LOCAL_CATALOG_SEARCH`、`CLIENT_IDENTITY`)、`SearchScreen.kt`、`app/build.gradle.kts` | 在「设置 → 公网服与兼容性」切到 **仅服务端** 搜索，或切换客户端标识（`Lumina TV` / `Emby Android` / `Infuse`） |
+| 亮背景画面 OSD 文字/徽章看不清或起播短闪 `0 KB/s` | **#15 OSD 对比度与缓冲提示优化** | `PlayerScreen.kt` (`TopOsdScrim`、`BottomOsdScrim`、`BufferingSpeedPill`)、`MediaCards.kt` (`SpecBadge` `onVideo`) | 如需微调亮度，调整遮罩色值与 `delay(350)` 阈值 |
+| 内置小键盘按键跳转/关闭焦点异常或手动登录校验失败 | **#16 手动登录表单与内置遥控器小键盘** | `TvOnScreenKeyboard.kt`、`SetupScreen.kt` (`SetupField`、`submitLogin`)、`SearchScreen.kt` (`showSoftKeyboard`) | 按返回键可退出小键盘并恢复焦点至原输入框；搜索页保留系统输入框兼容中文全拼输入 |
 
 ---
 
@@ -64,6 +66,8 @@
 12. **多服务器 / 多账号管理与无缝迁移（v1.1.0）** — `ServerStore` 新增 `SAVED_SESSIONS_JSON` 与 `ACTIVE_SESSION_ID`，保留旧版单会话键同步与回退读取；`SettingsScreen` 支持查看、一键切换、删除与跳转 `add_server` 新增服务器。
 13. **外挂字幕动态挂载（v1.1.0）** — `EmbyApiClient.buildExternalSubtitles` 解析 `IsExternal` 文本字幕（`.ass`/`.srt`/`.vtt`，自动跳过位图字幕），通过 `MediaItem.SubtitleConfiguration` 挂载至 Media3 + `libass`。
 14. **公网服兼容开关与双 ABI 发布（v1.1.0）** — 支持在设置页切换「本地全量片单索引 / 仅服务端搜索」与客户端标识（`Lumina TV` / `Emby Android` / `Infuse`，同步应用至 API 与 Media3 `User-Agent`）；`build.gradle.kts` 开启 `armeabi-v7a`（`6.34 MB`）与 `arm64-v8a`（`7.62 MB`）双 ABI 分包（`versionName = "1.1.0"`，单元测试 `29/29`）。
+15. **亮背景 OSD 对比度与缓冲提示优化（v1.1.1）** — 加深 `TopOsdScrim` / `BottomOsdScrim` 三段渐变与 `SpecBadge(onVideo = true)` 底色，总时长提亮为 `#E2E8F0`；`BufferingSpeedPill` 增加 `350ms` 缓冲初期防闪并在无速率采样时显示 `连接中…`（替代 `0 KB/s`）。
+16. **手动登录表单与内置遥控器小键盘（v1.1.1）** — 新增零依赖 `TvOnScreenKeyboard.kt`（含 URL 快捷胶囊、大小写/符号切换与紧凑搜索模式）；`SetupScreen` 升级为「局域网自动发现 + 直接手动登录表单 + 右侧二维码/小键盘切换」；`SearchScreen` 同步集成紧凑小键盘用于快速输入拼音首字母（APK 增量仅 `+0.01 MB`）。
 
 ---
 

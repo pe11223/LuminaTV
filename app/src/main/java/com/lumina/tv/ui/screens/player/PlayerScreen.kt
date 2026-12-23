@@ -113,8 +113,16 @@ import okhttp3.OkHttpClient
 private enum class OsdPanel { NONE, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, INFO }
 private enum class BottomAction { PLAY, REWIND, FORWARD, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, INFO }
 
-private val TopOsdScrim = Brush.verticalGradient(listOf(Color(0xCC06090F), Color.Transparent))
-private val BottomOsdScrim = Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD06090F)))
+private val TopOsdScrim = Brush.verticalGradient(
+    0f to Color(0xEC06090F),
+    0.65f to Color(0xAA06090F),
+    1f to Color.Transparent
+)
+private val BottomOsdScrim = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.35f to Color(0xB306090F),
+    1f to Color(0xF006090F)
+)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -836,12 +844,12 @@ fun PlayerScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item?.displaySubtitle?.let { SpecBadge(it, accent = true) }
-                        SpecBadge(playState.engineName)
-                        if (playState.resolution.isNotBlank()) SpecBadge(playState.resolution)
-                        if (playState.videoCodec.isNotBlank()) SpecBadge(playState.videoCodec.uppercase())
-                        SpecBadge(if (playState.isHwDecEnabled) "零拷贝硬解" else "软解")
-                        SpecBadge(if (playState.assRenderMode == "canvas") "ASS Canvas" else "ASS OpenGL")
+                        item?.displaySubtitle?.let { SpecBadge(it, accent = true, onVideo = true) }
+                        SpecBadge(playState.engineName, onVideo = true)
+                        if (playState.resolution.isNotBlank()) SpecBadge(playState.resolution, onVideo = true)
+                        if (playState.videoCodec.isNotBlank()) SpecBadge(playState.videoCodec.uppercase(), onVideo = true)
+                        SpecBadge(if (playState.isHwDecEnabled) "零拷贝硬解" else "软解", onVideo = true)
+                        SpecBadge(if (playState.assRenderMode == "canvas") "ASS Canvas" else "ASS OpenGL", onVideo = true)
                     }
                 }
 
@@ -1255,14 +1263,28 @@ private fun BufferingSpeedPill(
     modifier: Modifier = Modifier
 ) {
     val progress by progressFlow.collectAsState()
+    var showZeroHint by remember { mutableStateOf(false) }
+    val hasSpeed = progress.networkSpeedBytesPerSec > 0L
+
+    LaunchedEffect(hasSpeed) {
+        if (hasSpeed) {
+            showZeroHint = false
+        } else {
+            delay(350)
+            showZeroHint = true
+        }
+    }
+
+    if (!hasSpeed && !showZeroHint) return
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xAA0B0E14))
+            .background(Color(0xBB0B0E14))
             .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
         Text(
-            text = formatNetworkSpeed(progress.networkSpeedBytesPerSec),
+            text = if (hasSpeed) formatNetworkSpeed(progress.networkSpeedBytesPerSec) else "连接中…",
             color = LuminaColors.Accent,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold
@@ -1307,7 +1329,7 @@ private fun PlayerSeekBar(progressFlow: StateFlow<PlaybackProgress>) {
                     .background(LuminaColors.Accent)
             )
         }
-        Text(formatDuration(p.durationSec), color = LuminaColors.TextSecondary, fontSize = 13.sp)
+        Text(formatDuration(p.durationSec), color = Color(0xFFE2E8F0), fontSize = 13.sp)
     }
 }
 

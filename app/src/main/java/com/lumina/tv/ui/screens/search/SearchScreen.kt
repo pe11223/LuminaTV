@@ -1,5 +1,6 @@
 package com.lumina.tv.ui.screens.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +59,8 @@ import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
+import com.lumina.tv.ui.components.TvKeyboardMode
+import com.lumina.tv.ui.components.TvOnScreenKeyboard
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.Dispatchers
@@ -105,10 +108,24 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val inputFocus = remember { FocusRequester() }
+    val kbFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
+    var showSoftKeyboard by remember { mutableStateOf(false) }
     var restoredFocused by remember(vm.lastClickedItemId, vm.pendingFocusRestore) { mutableStateOf(false) }
     val recentSearches by store.recentSearchesFlow.collectAsState(initial = emptyList())
     var inputFocused by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSoftKeyboard) {
+        showSoftKeyboard = false
+    }
+
+    LaunchedEffect(showSoftKeyboard) {
+        if (showSoftKeyboard) {
+            keyboard?.hide()
+            delay(50)
+            runCatching { kbFocus.requestFocus() }
+        }
+    }
 
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = vm.savedScrollIndex,
@@ -376,10 +393,16 @@ fun SearchScreen(
                     )
             )
             LuminaButton(
+                text = if (showSoftKeyboard) "收起键盘" else "小键盘",
+                primary = showSoftKeyboard,
+                onClick = { showSoftKeyboard = !showSoftKeyboard }
+            )
+            LuminaButton(
                 text = "搜索",
-                primary = true,
+                primary = !showSoftKeyboard,
                 onClick = {
                     keyboard?.hide()
+                    showSoftKeyboard = false
                     executeSearchNow(vm.query, saveHistory = true)
                 }
             )
@@ -399,7 +422,30 @@ fun SearchScreen(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        if (showSoftKeyboard) {
+            Spacer(Modifier.height(10.dp))
+            TvOnScreenKeyboard(
+                mode = TvKeyboardMode.SEARCH,
+                actionLabel = "搜索",
+                firstKeyFocus = kbFocus,
+                onInsert = { text -> vm.query += text },
+                onBackspace = { if (vm.query.isNotEmpty()) vm.query = vm.query.dropLast(1) },
+                onClear = {
+                    vm.query = ""
+                    vm.results = emptyList()
+                    vm.searchError = null
+                    vm.lastSearchKey = null
+                },
+                onAction = {
+                    showSoftKeyboard = false
+                    executeSearchNow(vm.query, saveHistory = true)
+                },
+                onDismiss = { showSoftKeyboard = false }
+            )
+            Spacer(Modifier.height(10.dp))
+        } else {
+            Spacer(Modifier.height(14.dp))
+        }
 
         if (vm.query.isBlank()) {
             if (recentSearches.isNotEmpty()) {
