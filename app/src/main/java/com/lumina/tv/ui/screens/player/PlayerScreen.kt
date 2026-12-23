@@ -115,6 +115,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class OsdPanel { NONE, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, INFO }
 private enum class BottomAction { PLAY, REWIND, FORWARD, EPISODES, SKIP, SUBTITLE, AUDIO, SPEED, INFO }
@@ -832,30 +835,39 @@ fun PlayerScreen(
         ) {
             Box(Modifier.fillMaxSize()) {
                 // Top bar
-                Column(
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
                         .background(TopOsdScrim)
-                        .padding(horizontal = 40.dp, vertical = 26.dp)
+                        .padding(horizontal = 40.dp, vertical = 26.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = item?.displayTitle ?: "正在播放",
-                        color = LuminaColors.TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item?.displaySubtitle?.let { SpecBadge(it, accent = true, onVideo = true) }
-                        SpecBadge(playState.engineName, onVideo = true)
-                        if (playState.resolution.isNotBlank()) SpecBadge(playState.resolution, onVideo = true)
-                        if (playState.videoCodec.isNotBlank()) SpecBadge(playState.videoCodec.uppercase(), onVideo = true)
-                        SpecBadge(if (playState.isHwDecEnabled) "零拷贝硬解" else "软解", onVideo = true)
-                        SpecBadge(if (playState.assRenderMode == "canvas") "ASS Canvas" else "ASS OpenGL", onVideo = true)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 20.dp)
+                    ) {
+                        Text(
+                            text = item?.displayTitle ?: "正在播放",
+                            color = LuminaColors.TextPrimary,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item?.displaySubtitle?.let { SpecBadge(it, accent = true, onVideo = true) }
+                            SpecBadge(playState.engineName, onVideo = true)
+                            if (playState.resolution.isNotBlank()) SpecBadge(playState.resolution, onVideo = true)
+                            if (playState.videoCodec.isNotBlank()) SpecBadge(playState.videoCodec.uppercase(), onVideo = true)
+                            SpecBadge(if (playState.isHwDecEnabled) "零拷贝硬解" else "软解", onVideo = true)
+                            SpecBadge(if (playState.assRenderMode == "canvas") "ASS Canvas" else "ASS OpenGL", onVideo = true)
+                        }
                     }
+                    OsdClockPill()
                 }
 
                 // Bottom floating Liquid Glass dock
@@ -1263,6 +1275,34 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun OsdClockPill(modifier: Modifier = Modifier) {
+    var clockText by remember {
+        mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()))
+    }
+    LaunchedEffect(Unit) {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (isActive) {
+            clockText = fmt.format(Date())
+            delay(15_000)
+        }
+    }
+    Box(
+        modifier = modifier
+            .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.PILL)
+            .padding(horizontal = 16.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = clockText,
+            color = LuminaColors.TextPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
