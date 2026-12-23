@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -244,7 +245,8 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
-    serverType: String = "emby"
+    serverType: String = "emby",
+    cardWidth: Dp = 142.dp
 ) {
     var focused by remember { mutableStateOf(false) }
     val imgUrl = remember(item.id, serverUrl, serverType) {
@@ -252,7 +254,7 @@ fun PosterCard(
         EmbyApiClient.buildImageUrl(serverUrl, item.id, tag, "Primary", 360, serverType)
     }
 
-    Column(modifier = modifier.width(142.dp)) {
+    Column(modifier = modifier.width(cardWidth)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()

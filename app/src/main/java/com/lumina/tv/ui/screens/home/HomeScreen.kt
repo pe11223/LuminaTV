@@ -5,12 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,8 +29,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,7 +78,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+private val HOME_POSTER_WIDTH = 126.dp
+
+/**
+ * Top-aligns focused shelf rows inside the lower scroll viewport so moving from
+ * the top navigation bar down into row 0 ("继续观看") never shifts the layout upward.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val TopAlignBringIntoViewSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float
+    ): Float = offset
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     session: ServerSession,
@@ -91,6 +109,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
     val exitConfirmFocus = remember { FocusRequester() }
     var showExitDialog by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -106,17 +125,6 @@ fun HomeScreen(
     var focusedHeroCandidate by remember { mutableStateOf<EmbyItem?>(null) }
     var heroItem by remember { mutableStateOf<EmbyItem?>(null) }
     var clockText by remember { mutableStateOf("") }
-
-    val isScrolledDown by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
-        }
-    }
-    val scrollDimAlpha by animateFloatAsState(
-        targetValue = if (isScrolledDown) 0.62f else 0f,
-        animationSpec = tween(260),
-        label = "heroScrollDim"
-    )
 
     LaunchedEffect(focusedHeroCandidate) {
         val next = focusedHeroCandidate ?: return@LaunchedEffect
@@ -230,12 +238,11 @@ fun HomeScreen(
                 .fillMaxSize()
                 .ambientBackdropBlur(enabled = showExitDialog, radius = 16.dp)
         ) {
-            // Full-bleed Hero Backdrop spanning the entire TV screen
+            // Full-bleed Hero Backdrop spanning 100% of the TV screen at all times
             HomeHeroBackdrop(
                 heroItem = heroItem,
                 serverUrl = session.serverUrl,
-                serverType = session.serverType,
-                scrollDimAlpha = scrollDimAlpha
+                serverType = session.serverType
             )
 
             if (errorMsg != null) {
@@ -274,168 +281,176 @@ fun HomeScreen(
                 }
             } else {
                 val usingRecAsPrimaryShelf = resumeItems.isEmpty() && recommendedItems.isNotEmpty()
-                val usingLatestAsPrimaryShelf = resumeItems.isEmpty() && recommendedItems.isEmpty() && latestItems.isNotEmpty()
+                val usingLatestAsPrimaryShelf = resumeItems.isEmpty() && recommendedItems.isEmpty() && latestItems.isEmpty().not()
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val screenHeight = maxHeight
-
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 42.dp)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Upper FIXED cinema stage: top nav + generous hero artwork + live title/badges/synopsis
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.49f),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // First full-screen viewport: floating top nav, spacious hero backdrop, bottom-pinned shelf
-                        item(key = "hero_viewport") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(screenHeight),
-                                verticalArrangement = Arrangement.SpaceBetween
+                        HomeTopBar(
+                            username = session.username,
+                            clockText = clockText,
+                            onRefresh = { loadHome() },
+                            onOpenLibraries = onOpenLibraries,
+                            onOpenDiscover = onOpenDiscover,
+                            onOpenSearch = onOpenSearch,
+                            onOpenSettings = onOpenSettings
+                        )
+
+                        heroItem?.let { hero ->
+                            HomeHeroInfo(hero)
+                        }
+                    }
+
+                    // Lower FIXED clipped scroll viewport: shelves switch exclusively here, never obscuring Hero
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.51f)
+                            .clipToBounds()
+                    ) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides TopAlignBringIntoViewSpec) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(top = 2.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
-                                HomeTopBar(
-                                    username = session.username,
-                                    clockText = clockText,
-                                    onRefresh = { loadHome() },
-                                    onOpenLibraries = onOpenLibraries,
-                                    onOpenDiscover = onOpenDiscover,
-                                    onOpenSearch = onOpenSearch,
-                                    onOpenSettings = onOpenSettings
-                                )
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 18.dp)
-                                ) {
-                                    heroItem?.let { hero -> HomeHeroInfo(hero) }
-                                    Spacer(Modifier.height(10.dp))
-
-                                    when {
-                                        resumeItems.isNotEmpty() -> {
-                                            SectionTitle("继续观看")
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                            ) {
-                                                items(resumeItems, key = { "resume_${it.id}" }) { item ->
-                                                    ContinueCard(
-                                                        item = item,
-                                                        serverUrl = session.serverUrl,
-                                                        serverType = session.serverType,
-                                                        onFocused = { focusedHeroCandidate = item },
-                                                        onClick = { onPlayDirect(item) }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        usingRecAsPrimaryShelf -> {
-                                            SectionTitle("为你推荐")
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                            ) {
-                                                items(recommendedItems, key = { "hero_rec_${it.id}" }) { item ->
-                                                    PosterCard(
-                                                        item = item,
-                                                        serverUrl = session.serverUrl,
-                                                        serverType = session.serverType,
-                                                        onFocused = { focusedHeroCandidate = item },
-                                                        onClick = { onOpenDetail(item) }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        usingLatestAsPrimaryShelf -> {
-                                            SectionTitle("最近添加")
-                                            LazyRow(
-                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                            ) {
-                                                items(latestItems, key = { "hero_latest_${it.id}" }) { item ->
-                                                    PosterCard(
-                                                        item = item,
-                                                        serverUrl = session.serverUrl,
-                                                        serverType = session.serverType,
-                                                        onFocused = { focusedHeroCandidate = item },
-                                                        onClick = { onOpenDetail(item) }
-                                                    )
+                                // Row 0: Continue Watching (or Recommendations fallback when no watch history)
+                                when {
+                                    resumeItems.isNotEmpty() -> {
+                                        item(key = "shelf_resume") {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                SectionTitle("继续观看")
+                                                Spacer(Modifier.height(4.dp))
+                                                CompositionLocalProvider(LocalBringIntoViewSpec provides defaultBringIntoViewSpec) {
+                                                    LazyRow(
+                                                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 4.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                                    ) {
+                                                        items(resumeItems, key = { "resume_${it.id}" }) { item ->
+                                                            ContinueCard(
+                                                                item = item,
+                                                                serverUrl = session.serverUrl,
+                                                                serverType = session.serverType,
+                                                                onFocused = { focusedHeroCandidate = item },
+                                                                onClick = { onPlayDirect(item) }
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    usingRecAsPrimaryShelf -> {
+                                        item(key = "shelf_hero_rec") {
+                                            PosterShelf(
+                                                title = "为你推荐",
+                                                items = recommendedItems,
+                                                keyPrefix = "hero_rec",
+                                                serverUrl = session.serverUrl,
+                                                serverType = session.serverType,
+                                                defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                                onFocused = { focusedHeroCandidate = it },
+                                                onOpenDetail = onOpenDetail
+                                            )
+                                        }
+                                    }
+                                    usingLatestAsPrimaryShelf -> {
+                                        item(key = "shelf_hero_latest") {
+                                            PosterShelf(
+                                                title = "最近添加",
+                                                items = latestItems,
+                                                keyPrefix = "hero_latest",
+                                                serverUrl = session.serverUrl,
+                                                serverType = session.serverType,
+                                                defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                                onFocused = { focusedHeroCandidate = it },
+                                                onOpenDetail = onOpenDetail
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                        }
 
-                        // Lower poster shelves: recommendations, random discovery, favorites, latest, per-library posters
-                        if (!usingRecAsPrimaryShelf && recommendedItems.isNotEmpty()) {
-                            item(key = "shelf_recommended") {
-                                PosterShelf(
-                                    title = "为你推荐 · 高分口碑",
-                                    items = recommendedItems,
-                                    keyPrefix = "rec",
-                                    serverUrl = session.serverUrl,
-                                    serverType = session.serverType,
-                                    onFocused = { focusedHeroCandidate = it },
-                                    onOpenDetail = onOpenDetail
-                                )
-                            }
-                        }
+                                if (!usingRecAsPrimaryShelf && recommendedItems.isNotEmpty()) {
+                                    item(key = "shelf_recommended") {
+                                        PosterShelf(
+                                            title = "为你推荐 · 高分口碑",
+                                            items = recommendedItems,
+                                            keyPrefix = "rec",
+                                            serverUrl = session.serverUrl,
+                                            serverType = session.serverType,
+                                            defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                            onFocused = { focusedHeroCandidate = it },
+                                            onOpenDetail = onOpenDetail
+                                        )
+                                    }
+                                }
 
-                        if (randomItems.isNotEmpty()) {
-                            item(key = "shelf_random") {
-                                PosterShelf(
-                                    title = "猜你想看 · 随机发现",
-                                    items = randomItems,
-                                    keyPrefix = "rand",
-                                    serverUrl = session.serverUrl,
-                                    serverType = session.serverType,
-                                    onFocused = { focusedHeroCandidate = it },
-                                    onOpenDetail = onOpenDetail
-                                )
-                            }
-                        }
+                                if (randomItems.isNotEmpty()) {
+                                    item(key = "shelf_random") {
+                                        PosterShelf(
+                                            title = "猜你想看 · 随机发现",
+                                            items = randomItems,
+                                            keyPrefix = "rand",
+                                            serverUrl = session.serverUrl,
+                                            serverType = session.serverType,
+                                            defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                            onFocused = { focusedHeroCandidate = it },
+                                            onOpenDetail = onOpenDetail
+                                        )
+                                    }
+                                }
 
-                        if (favoriteItems.isNotEmpty()) {
-                            item(key = "shelf_favorites") {
-                                PosterShelf(
-                                    title = "我的收藏",
-                                    items = favoriteItems,
-                                    keyPrefix = "fav",
-                                    serverUrl = session.serverUrl,
-                                    serverType = session.serverType,
-                                    onFocused = { focusedHeroCandidate = it },
-                                    onOpenDetail = onOpenDetail
-                                )
-                            }
-                        }
+                                if (favoriteItems.isNotEmpty()) {
+                                    item(key = "shelf_favorites") {
+                                        PosterShelf(
+                                            title = "我的收藏",
+                                            items = favoriteItems,
+                                            keyPrefix = "fav",
+                                            serverUrl = session.serverUrl,
+                                            serverType = session.serverType,
+                                            defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                            onFocused = { focusedHeroCandidate = it },
+                                            onOpenDetail = onOpenDetail
+                                        )
+                                    }
+                                }
 
-                        if (!usingLatestAsPrimaryShelf && latestItems.isNotEmpty()) {
-                            item(key = "shelf_latest") {
-                                PosterShelf(
-                                    title = "最近添加",
-                                    items = latestItems,
-                                    keyPrefix = "latest",
-                                    serverUrl = session.serverUrl,
-                                    serverType = session.serverType,
-                                    onFocused = { focusedHeroCandidate = it },
-                                    onOpenDetail = onOpenDetail
-                                )
-                            }
-                        }
+                                if (!usingLatestAsPrimaryShelf && latestItems.isNotEmpty()) {
+                                    item(key = "shelf_latest") {
+                                        PosterShelf(
+                                            title = "最近添加",
+                                            items = latestItems,
+                                            keyPrefix = "latest",
+                                            serverUrl = session.serverUrl,
+                                            serverType = session.serverType,
+                                            defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                            onFocused = { focusedHeroCandidate = it },
+                                            onOpenDetail = onOpenDetail
+                                        )
+                                    }
+                                }
 
-                        libraryShelves.forEach { (lib, items) ->
-                            item(key = "shelf_lib_${lib.id}") {
-                                PosterShelf(
-                                    title = lib.name,
-                                    items = items,
-                                    keyPrefix = "lib_${lib.id}",
-                                    serverUrl = session.serverUrl,
-                                    serverType = session.serverType,
-                                    onFocused = { focusedHeroCandidate = it },
-                                    onOpenDetail = onOpenDetail,
-                                    onSeeAll = { onOpenLibrary(lib) }
-                                )
+                                libraryShelves.forEach { (lib, items) ->
+                                    item(key = "shelf_lib_${lib.id}") {
+                                        PosterShelf(
+                                            title = lib.name,
+                                            items = items,
+                                            keyPrefix = "lib_${lib.id}",
+                                            serverUrl = session.serverUrl,
+                                            serverType = session.serverType,
+                                            defaultBringIntoViewSpec = defaultBringIntoViewSpec,
+                                            onFocused = { focusedHeroCandidate = it },
+                                            onOpenDetail = onOpenDetail,
+                                            onSeeAll = { onOpenLibrary(lib) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -501,7 +516,7 @@ private fun HomeTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 44.dp, vertical = 18.dp),
+            .padding(horizontal = 44.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -587,7 +602,7 @@ private fun SettingsGearButton(onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun PosterShelf(
     title: String,
@@ -595,26 +610,23 @@ private fun PosterShelf(
     keyPrefix: String,
     serverUrl: String,
     serverType: String,
+    defaultBringIntoViewSpec: BringIntoViewSpec,
     onFocused: (EmbyItem) -> Unit,
     onOpenDetail: (EmbyItem) -> Unit,
     onSeeAll: (() -> Unit)? = null
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 22.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 44.dp, vertical = 2.dp),
+                .padding(horizontal = 44.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = title,
                 color = LuminaColors.TextPrimary,
-                fontSize = 16.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold
             )
             if (onSeeAll != null) {
@@ -625,19 +637,22 @@ private fun PosterShelf(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            items(items, key = { "${keyPrefix}_${it.id}" }) { item ->
-                PosterCard(
-                    item = item,
-                    serverUrl = serverUrl,
-                    serverType = serverType,
-                    onFocused = { onFocused(item) },
-                    onClick = { onOpenDetail(item) }
-                )
+        Spacer(Modifier.height(4.dp))
+        CompositionLocalProvider(LocalBringIntoViewSpec provides defaultBringIntoViewSpec) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(items, key = { "${keyPrefix}_${it.id}" }) { item ->
+                    PosterCard(
+                        item = item,
+                        serverUrl = serverUrl,
+                        serverType = serverType,
+                        cardWidth = HOME_POSTER_WIDTH,
+                        onFocused = { onFocused(item) },
+                        onClick = { onOpenDetail(item) }
+                    )
+                }
             }
         }
     }
@@ -645,57 +660,47 @@ private fun PosterShelf(
 
 private val HeroHorizScrim = Brush.horizontalGradient(
     0f to Color(0xDC080B12),
-    0.42f to Color(0x78080B12),
-    0.72f to Color(0x24080B12),
-    1f to Color(0x12080B12)
+    0.42f to Color(0x72080B12),
+    0.72f to Color(0x1E080B12),
+    1f to Color(0x0E080B12)
 )
 private val HeroVertScrim = Brush.verticalGradient(
-    0f to Color(0x52080B12),
-    0.28f to Color.Transparent,
-    0.58f to Color(0x4A080B12),
-    0.82f to Color(0xBA080B12),
-    1f to Color(0xF0080B12)
+    0f to Color(0x48080B12),
+    0.26f to Color.Transparent,
+    0.48f to Color(0x6E080B12),
+    0.72f to Color(0xCC080B12),
+    1f to Color(0xF4080B12)
 )
 
 @Composable
 private fun HomeHeroBackdrop(
     heroItem: EmbyItem?,
     serverUrl: String,
-    serverType: String = "emby",
-    scrollDimAlpha: Float = 0f
+    serverType: String = "emby"
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        Crossfade(
-            targetState = heroItem,
-            animationSpec = tween(360),
-            label = "heroBackdrop",
-            modifier = Modifier.fillMaxSize()
-        ) { target ->
-            val bgUrl = remember(target?.id, serverUrl, serverType) {
-                val pair = target?.primaryBackdropTarget
-                if (pair != null) {
-                    EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280, serverType)
-                } else null
-            }
-            Box(Modifier.fillMaxSize()) {
-                if (bgUrl != null) {
-                    AsyncImage(
-                        model = bgUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(Modifier.fillMaxSize().background(HeroHorizScrim))
-                Box(Modifier.fillMaxSize().background(HeroVertScrim))
-            }
+    Crossfade(
+        targetState = heroItem,
+        animationSpec = tween(320),
+        label = "heroBackdrop",
+        modifier = Modifier.fillMaxSize()
+    ) { target ->
+        val bgUrl = remember(target?.id, serverUrl, serverType) {
+            val pair = target?.primaryBackdropTarget
+            if (pair != null) {
+                EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280, serverType)
+            } else null
         }
-        if (scrollDimAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF080B12).copy(alpha = scrollDimAlpha))
-            )
+        Box(Modifier.fillMaxSize()) {
+            if (bgUrl != null) {
+                AsyncImage(
+                    model = bgUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(Modifier.fillMaxSize().background(HeroHorizScrim))
+            Box(Modifier.fillMaxSize().background(HeroVertScrim))
         }
     }
 }
@@ -706,17 +711,17 @@ private fun HomeHeroInfo(hero: EmbyItem) {
     Column(
         modifier = Modifier
             .fillMaxWidth(0.58f)
-            .padding(start = 44.dp)
+            .padding(start = 44.dp, bottom = 10.dp)
     ) {
         Text(
             text = hero.displayTitle,
             color = LuminaColors.TextPrimary,
-            fontSize = 30.sp,
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(5.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -729,12 +734,12 @@ private fun HomeHeroInfo(hero: EmbyItem) {
             hero.mediaBadges.take(2).forEach { SpecBadge(it, onVideo = true) }
         }
         if (!hero.overview.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = hero.overview,
                 color = Color(0xFFDCE4F0),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -748,9 +753,9 @@ private fun SectionTitle(title: String) {
     Text(
         text = title,
         color = LuminaColors.TextPrimary,
-        fontSize = 16.sp,
+        fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(horizontal = 44.dp, vertical = 2.dp)
+        modifier = Modifier.padding(horizontal = 44.dp)
     )
 }
 
