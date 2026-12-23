@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,20 +79,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val HOME_POSTER_WIDTH = 126.dp
-
-/**
- * Top-aligns focused shelf rows inside the lower scroll viewport so moving from
- * the top navigation bar down into row 0 ("继续观看") never shifts the layout upward.
- */
-@OptIn(ExperimentalFoundationApi::class)
-private val TopAlignBringIntoViewSpec = object : BringIntoViewSpec {
-    override fun calculateScrollDistance(
-        offset: Float,
-        size: Float,
-        containerSize: Float
-    ): Float = offset
-}
+private val HOME_POSTER_WIDTH = 118.dp
+private val SHELF_HEADER_RESERVE = 30.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -110,6 +99,16 @@ fun HomeScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
+    val headerReservePx = with(LocalDensity.current) { SHELF_HEADER_RESERVE.toPx() }
+    val topAlignBringIntoViewSpec = remember(headerReservePx) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float
+            ): Float = offset - headerReservePx
+        }
+    }
     val exitConfirmFocus = remember { FocusRequester() }
     var showExitDialog by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
@@ -313,7 +312,7 @@ fun HomeScreen(
                             .weight(0.51f)
                             .clipToBounds()
                     ) {
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides TopAlignBringIntoViewSpec) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides topAlignBringIntoViewSpec) {
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize(),
