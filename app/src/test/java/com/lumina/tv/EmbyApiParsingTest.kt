@@ -4,9 +4,12 @@ import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyChapter
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.EmbyItemsResponse
+import com.lumina.tv.data.emby.MediaSource
+import com.lumina.tv.data.emby.MediaStream
 import com.lumina.tv.data.emby.PlaybackProgressBody
 import com.lumina.tv.data.emby.PlaybackStartBody
 import com.lumina.tv.data.emby.PlaybackStopBody
+import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.emby.UserData
 import com.lumina.tv.data.emby.deduplicateResumeItems
 import com.lumina.tv.data.emby.formatDuration
@@ -223,5 +226,56 @@ class EmbyApiParsingTest {
         // All watched falls back to first sorted regular season (s1, not s0)
         val allWatched = sortedEps.map { it.copy(userData = UserData(played = true)) }
         assertEquals("s1", pickInitialSeasonId(sortedSeasons, allWatched))
+    }
+
+    @Test
+    fun normalizesReverseProxyServerUrlsWithoutDoubleEmby() {
+        assertEquals("https://emby.example.com", EmbyApiClient.normalizeServerUrl("https://emby.example.com/emby/"))
+        assertEquals("https://host.com/proxy", EmbyApiClient.normalizeServerUrl("https://host.com/proxy/emby"))
+        assertEquals("https://host.com/media", EmbyApiClient.normalizeServerUrl("https://host.com/media/"))
+        assertEquals("http://192.168.1.97:8096", EmbyApiClient.normalizeServerUrl("192.168.1.97:8096"))
+    }
+
+    @Test
+    fun buildsExternalSubtitlesAndSkipsBitmapFormats() {
+        val ms = MediaSource(
+            id = "ms9",
+            mediaStreams = listOf(
+                MediaStream(index = 2, type = "Subtitle", codec = "ass", language = "chi", isExternal = true, isDefault = true, displayTitle = "简体 ASS"),
+                MediaStream(index = 3, type = "Subtitle", codec = "subrip", language = "eng", isExternal = true, deliveryUrl = "/Videos/100/ms9/Subtitles/3/Stream.srt"),
+                MediaStream(index = 4, type = "Subtitle", codec = "pgssub", language = "jpn", isExternal = true),
+                MediaStream(index = 5, type = "Subtitle", codec = "srt", language = "chi", isExternal = false)
+            )
+        )
+        val subs = EmbyApiClient.buildExternalSubtitles("https://host.com/emby/", "100", ms, "tok123")
+        assertEquals(2, subs.size)
+        assertEquals("text/x-ssa", subs[0].mimeType)
+        assertTrue(subs[0].isDefault)
+        assertTrue(subs[0].url.startsWith("https://host.com/emby/Videos/100/ms9/Subtitles/2/Stream.ass?"))
+        assertTrue(subs[0].url.contains("api_key=tok123"))
+        assertEquals("application/x-subrip", subs[1].mimeType)
+        assertTrue(subs[1].url.startsWith("https://host.com/emby/Videos/100/ms9/Subtitles/3/Stream.srt?"))
+        assertTrue(subs[1].url.contains("api_key=tok123"))
+    }
+
+    @Test
+    fun serializesServerSessionAndResolvesClientProfiles() {
+        val session = ServerSession(
+            serverUrl = "https://emby.example.com",
+            serverName = "My Public Emby",
+            userId = "u1",
+            username = "alice",
+            accessToken = "t1",
+            deviceId = "d1"
+        )
+        val enc = Json { encodeDefaults = true }
+        val encoded = enc.encodeToString(session)
+        val decoded = enc.decodeFromString<ServerSession>(encoded)
+        assertEquals(session.sessionKey, decoded.sessionKey)
+        assertEquals("emby", decoded.serverType)
+
+        assertEquals("Emby for Android", EmbyApiClient.profileFor("emby_tv").clientName)
+        assertEquals("Infuse", EmbyApiClient.profileFor("infuse").clientName)
+        assertEquals("Lumina TV", EmbyApiClient.profileFor("unknown").clientName)
     }
 }

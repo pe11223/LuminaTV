@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import coil.Coil
+import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.data.store.ServerStore
@@ -67,8 +68,12 @@ fun formatStorageBytes(bytes: Long): String {
 @Composable
 fun SettingsScreen(
     session: ServerSession,
+    savedSessions: List<ServerSession>,
     prefs: PlayerPreferences,
     store: ServerStore,
+    embyApi: EmbyApiClient,
+    onAddServer: () -> Unit,
+    onServerSwitched: () -> Unit,
     onLoggedOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -117,22 +122,148 @@ fun SettingsScreen(
         }
         Spacer(Modifier.height(22.dp))
 
-        SettingsGroup("Emby 服务器") {
+        SettingsGroup("Emby 服务器（已保存 ${savedSessions.size.coerceAtLeast(1)} 个）") {
+            val listToShow = if (savedSessions.isNotEmpty()) savedSessions else listOf(session)
+            listToShow.forEachIndexed { idx, srv ->
+                val isActive = srv.sessionKey == session.sessionKey
+                if (idx > 0) Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = srv.serverName,
+                                color = LuminaColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (isActive) {
+                                Text(
+                                    text = "当前",
+                                    color = LuminaColors.Accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${srv.serverUrl} · 用户 ${srv.username}",
+                            color = LuminaColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!isActive) {
+                            LuminaButton(
+                                text = "切换",
+                                primary = true,
+                                compact = true,
+                                onClick = {
+                                    scope.launch {
+                                        embyApi.clearSearchCatalogCache()
+                                        store.switchSession(srv.sessionKey)
+                                        onServerSwitched()
+                                    }
+                                }
+                            )
+                        }
+                        LuminaButton(
+                            text = if (isActive && listToShow.size == 1) "退出登录" else "删除",
+                            compact = true,
+                            onClick = {
+                                scope.launch {
+                                    embyApi.clearSearchCatalogCache()
+                                    val removingLast = listToShow.size <= 1
+                                    store.removeSession(srv.sessionKey)
+                                    if (removingLast) {
+                                        onLoggedOut()
+                                    } else if (isActive) {
+                                        onServerSwitched()
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LuminaButton(
+                    text = "添加服务器 / 账号",
+                    primary = true,
+                    compact = true,
+                    onClick = onAddServer
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        SettingsGroup("公网服与兼容性") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(session.serverName, color = LuminaColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${session.serverUrl} · 用户 ${session.username}", color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("本地全量片单索引（拼音 / 模糊搜索）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (prefs.localCatalogSearchEnabled) "已开启：适合自建局域网/轻量公网服，零网盘请求"
+                        else "仅服务端搜索：适合限流严格的公网/公益服，避免拉取全量片单",
+                        color = LuminaColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
                 }
-                LuminaButton("切换服务器 / 退出", onClick = {
-                    scope.launch {
-                        store.clearSession()
-                        onLoggedOut()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LuminaButton(
+                        text = "已开启",
+                        primary = prefs.localCatalogSearchEnabled,
+                        compact = true,
+                        onClick = { scope.launch { store.updateLocalCatalogSearchEnabled(true) } }
+                    )
+                    LuminaButton(
+                        text = "仅服务端",
+                        primary = !prefs.localCatalogSearchEnabled,
+                        compact = true,
+                        onClick = {
+                            scope.launch {
+                                embyApi.clearSearchCatalogCache()
+                                store.updateLocalCatalogSearchEnabled(false)
+                            }
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("客户端标识（User-Agent）", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "当前：${EmbyApiClient.profileFor(prefs.clientIdentity).clientName}（部分公网服会校验客户端标识）",
+                        color = LuminaColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmbyApiClient.CLIENT_IDENTITY_PROFILES.forEach { profile ->
+                        LuminaButton(
+                            text = profile.displayName,
+                            primary = prefs.clientIdentity == profile.id,
+                            compact = true,
+                            onClick = { scope.launch { store.updateClientIdentity(profile.id) } }
+                        )
                     }
-                })
+                }
             }
         }
 

@@ -34,6 +34,10 @@
 | 拼音首字母 / 模糊搜索无结果、生僻字或多音字未命中 | **#8 本地模糊与拼音首字母搜索** | `SearchMatcher.kt` (`pinyin4j`)、`EmbyApiClient.kt` (`getSearchCatalog`)、`SearchScreen.kt` (`SearchViewModel`) | 确认 `proguard-rules.pro` 保留了 `net.sourceforge.pinyin4j.**`；检查 Emby 目录缓存 TTL（5 分钟）；单集搜索仍走服务端 `/Items?SearchTerm=` |
 | 媒体库/搜索页进入详情返回后光标跳回左上角「返回」 | **#9 媒体库与搜索页焦点恢复** | `MediaCards.kt` (`PosterCard` `focusRequester`)、`LibraryGridScreen.kt` (`LibraryGridViewModel`)、`SearchScreen.kt` (`SearchViewModel`) | 确认 `focusRequester` 挂在 `PosterCard` 内层可点击 `Box` 上；确认返回时未触发 `loadedKey` / `lastSearchKey` 重置导致列表清空 |
 | 设置页缓存大小显示不准或清理后未刷新 | **#10 存储与缓存占用统计** | `SettingsScreen.kt` (`computeDirectorySizeBytes`、`formatStorageBytes`、`cacheRefreshTick`) | 统计目录为 `context.cacheDir` 及子目录 `image_cache`，均在 `Dispatchers.IO` 执行 |
+| 公网服反代地址 404 或出现 `/emby/emby/` 重复路径 | **#11 `MediaServerClient` 与 URL 规范化** | `MediaServerClient.kt`、`EmbyApiClient.kt` (`normalizeServerUrl`) | 检查末尾 `/emby` 是否已剥离；自定义反代子路径（如 `/media`）会原样保留 |
+| 升级后登录态丢失、多服务器切换或删除异常 | **#12 多服务器会话与旧版迁移** | `ServerStore.kt` (`SAVED_SESSIONS_JSON`、`ACTIVE_SESSION_ID`、`readSessionsWithFallback`)、`SettingsScreen.kt`、`MainActivity.kt` (`add_server`) | 旧版单会话键仍同步写入；若多会话 JSON 解析失败会自动回退读取旧版单会话 |
+| 外挂 `.ass/.srt/.vtt` 字幕未显示或拉取 401/404 | **#13 外挂字幕动态挂载** | `EmbyModels.kt` (`isExternal`、`deliveryUrl`)、`EmbyApiClient.kt` (`buildExternalSubtitles`)、`ExoPlayerController.kt`、`PlayerScreen.kt` | 仅挂载文本字幕（自动跳过 `pgssub`/`dvdsub`）；确认 `api_key` 与相对路径解析正确 |
+| 公网/公益服提示客户端受限或拉取全量片单被限流 | **#14 公网服兼容开关与双 ABI 分包** | `EmbyApiClient.kt` (`CLIENT_IDENTITY_PROFILES`)、`ServerStore.kt` (`LOCAL_CATALOG_SEARCH`、`CLIENT_IDENTITY`)、`SearchScreen.kt`、`app/build.gradle.kts` | 在「设置 → 公网服与兼容性」切到 **仅服务端** 搜索，或切换客户端标识（`Lumina TV` / `Emby Android` / `Infuse`） |
 
 ---
 
@@ -56,6 +60,10 @@
 8. **模糊查询 + 拼音首字母搜索（零网盘请求）** — 引入 `com.belerweb:pinyin4j:2.5.1`（保留 ProGuard 规则），新增 `SearchMatcher.kt` 与 `EmbyApiClient.getSearchCatalog`（5 分钟内存缓存）；支持原名/译名精确、子串、多词、拼音首字母（含多音字与跳字子序列）、全拼、跳字模糊与 1 字容错；`SearchScreen` 本地秒出并按需合并 Emby 服务端结果（单集/未缓存项）。
 9. **媒体库与搜索页返回焦点精准恢复** — `PosterCard` 支持直接透传 `focusRequester` 至可点击内层 `Box`；`LibraryGridScreen` 与 `SearchScreen` 引入导航级 `ViewModel` 保存列表、滚动位置与 `lastClickedItemId`，从详情/播放返回时不再重新清空列表，并将光标精确恢复到原海报卡片。
 10. **设置页显示当前缓存占用** — `SettingsScreen` 在 `Dispatchers.IO` 统计总缓存（`cacheDir`）与海报缓存（`image_cache` / 上限 `32 MB`），清理图片缓存后立即刷新显示数值。
+11. **`MediaServerClient` 抽象与反代子路径兼容（v1.1.0）** — 抽象统一 `MediaServerClient` 接口；`EmbyApiClient.normalizeServerUrl` 统一补全协议头并剥离末尾 `/emby`，避免 `/emby/emby/` 重复路径，同时保留 `/media` 等自定义反代子路径。
+12. **多服务器 / 多账号管理与无缝迁移（v1.1.0）** — `ServerStore` 新增 `SAVED_SESSIONS_JSON` 与 `ACTIVE_SESSION_ID`，保留旧版单会话键同步与回退读取；`SettingsScreen` 支持查看、一键切换、删除与跳转 `add_server` 新增服务器。
+13. **外挂字幕动态挂载（v1.1.0）** — `EmbyApiClient.buildExternalSubtitles` 解析 `IsExternal` 文本字幕（`.ass`/`.srt`/`.vtt`，自动跳过位图字幕），通过 `MediaItem.SubtitleConfiguration` 挂载至 Media3 + `libass`。
+14. **公网服兼容开关与双 ABI 发布（v1.1.0）** — 支持在设置页切换「本地全量片单索引 / 仅服务端搜索」与客户端标识（`Lumina TV` / `Emby Android` / `Infuse`，同步应用至 API 与 Media3 `User-Agent`）；`build.gradle.kts` 开启 `armeabi-v7a`（`6.34 MB`）与 `arm64-v8a`（`7.62 MB`）双 ABI 分包（`versionName = "1.1.0"`，单元测试 `29/29`）。
 
 ---
 

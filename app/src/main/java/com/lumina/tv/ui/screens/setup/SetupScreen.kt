@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
 import com.lumina.tv.data.emby.DiscoveredServer
-import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.MediaServerClient
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.lan.EmbyUdpDiscovery
 import com.lumina.tv.lan.LanWebSetupServer
@@ -51,9 +51,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SetupScreen(
-    embyApi: EmbyApiClient,
+    embyApi: MediaServerClient,
     deviceIdProvider: suspend () -> String,
-    onAuthenticated: suspend (ServerSession) -> Unit
+    onAuthenticated: suspend (ServerSession) -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     var discovered by remember { mutableStateOf<List<DiscoveredServer>>(emptyList()) }
@@ -203,6 +204,12 @@ fun SetupScreen(
                         primary = true,
                         onClick = { if (!scanning) scanLan() }
                     )
+                    if (onBack != null) {
+                        LuminaButton(
+                            text = "返回",
+                            onClick = onBack
+                        )
+                    }
                 }
             }
 

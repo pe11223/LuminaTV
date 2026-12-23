@@ -1,5 +1,13 @@
 package com.lumina.tv.player
 
+data class ExternalSubtitle(
+    val url: String,
+    val mimeType: String,
+    val lang: String?,
+    val label: String,
+    val isDefault: Boolean = false
+)
+
 data class TrackInfo(
     val id: String,
     val type: String, // "audio" or "sub"

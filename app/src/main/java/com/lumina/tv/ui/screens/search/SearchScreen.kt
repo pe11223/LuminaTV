@@ -99,6 +99,7 @@ fun SearchScreen(
     onOpenDetail: (EmbyItem) -> Unit,
     onPlayEpisode: (EmbyItem) -> Unit,
     onBack: () -> Unit,
+    localCatalogSearchEnabled: Boolean = true,
     vm: SearchViewModel = viewModel()
 ) {
     val scope = rememberCoroutineScope()
@@ -114,26 +115,30 @@ fun SearchScreen(
         initialFirstVisibleItemScrollOffset = vm.savedScrollOffset
     )
 
-    LaunchedEffect(session.serverUrl, session.userId) {
-        val key = "${session.serverUrl}|${session.userId}"
+    LaunchedEffect(session.serverUrl, session.userId, localCatalogSearchEnabled) {
+        val key = "${session.serverUrl}|${session.userId}|$localCatalogSearchEnabled"
         if (vm.catalogSessionKey != key) {
             coroutineScope {
                 val latestDef = async {
                     runCatching { embyApi.getLatestItems(session, limit = 15) }.getOrDefault(emptyList())
                 }
-                val catalogDef = async {
-                    runCatching { embyApi.getSearchCatalog(session) }.getOrDefault(emptyList())
-                }
+                val catalogDef: kotlinx.coroutines.Deferred<List<EmbyItem>>? = if (localCatalogSearchEnabled) {
+                    async<List<EmbyItem>> {
+                        runCatching { embyApi.getSearchCatalog(session) }.getOrDefault(emptyList())
+                    }
+                } else null
                 val latest = latestDef.await()
-                val rawCatalog = catalogDef.await()
+                val rawCatalog = catalogDef?.await().orEmpty()
                 if (latest.isNotEmpty()) vm.latestItems = latest
-                if (rawCatalog.isNotEmpty()) {
-                    vm.indexedCatalog = withContext(Dispatchers.Default) {
+                vm.indexedCatalog = if (localCatalogSearchEnabled && rawCatalog.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
                         SearchMatcher.indexCatalog(rawCatalog)
                     }
-                    vm.catalogSessionKey = key
-                    vm.lastSearchKey = null
+                } else {
+                    emptyList()
                 }
+                vm.catalogSessionKey = key
+                vm.lastSearchKey = null
             }
         }
     }
@@ -150,7 +155,7 @@ fun SearchScreen(
         vm.searching = true
         vm.searchError = null
 
-        val localHits = if (activeFilter.catalogTypes != null && vm.indexedCatalog.isNotEmpty()) {
+        val localHits = if (localCatalogSearchEnabled && activeFilter.catalogTypes != null && vm.indexedCatalog.isNotEmpty()) {
             withContext(Dispatchers.Default) {
                 SearchMatcher.search(
                     catalog = vm.indexedCatalog,
@@ -332,7 +337,11 @@ fun SearchScreen(
                 textStyle = TextStyle(color = LuminaColors.TextPrimary, fontSize = 16.sp),
                 placeholder = {
                     Text(
-                        text = "输入片名、模糊词或拼音首字母（如 bj / clks）…",
+                        text = if (localCatalogSearchEnabled) {
+                            "输入片名、模糊词或拼音首字母…"
+                        } else {
+                            "输入片名或关键词（服务端搜索）…"
+                        },
                         color = LuminaColors.TextMuted,
                         fontSize = 15.sp
                     )

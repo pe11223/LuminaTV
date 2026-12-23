@@ -92,6 +92,7 @@ import com.lumina.tv.data.emby.sortSeriesSeasons
 import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.player.ExoPlayerController
+import com.lumina.tv.player.ExternalSubtitle
 import com.lumina.tv.player.PlaybackProgress
 import com.lumina.tv.player.PlaybackState
 import com.lumina.tv.player.PlayerEngine
@@ -168,6 +169,7 @@ fun PlayerScreen(
     var currentItemId by remember(itemId) { mutableStateOf(itemId) }
     var resumePosSec by remember { mutableDoubleStateOf(startSec) }
     var streamUrl by remember { mutableStateOf<String?>(null) }
+    var pendingExternalSubs by remember { mutableStateOf<List<ExternalSubtitle>>(emptyList()) }
     var item by remember { mutableStateOf<EmbyItem?>(null) }
     var seriesSeasons by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var allSeriesEpisodes by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
@@ -190,7 +192,8 @@ fun PlayerScreen(
             baseOkHttp = baseOkHttp,
             initialSubScale = prefs.subScale,
             bufferDurationSec = prefs.bufferDurationSec,
-            assRenderMode = prefs.assRenderMode
+            assRenderMode = prefs.assRenderMode,
+            userAgent = EmbyApiClient.profileFor(prefs.clientIdentity).userAgent
         )
     }
     val playState by controller.state.collectAsState()
@@ -229,7 +232,7 @@ fun PlayerScreen(
     fun retryStream() {
         val url = streamUrl ?: return
         val pos = controller.progress.value.positionSec.takeIf { it > 1.0 } ?: resumePosSec
-        controller.load(url, startPosSec = pos)
+        controller.load(url, startPosSec = pos, externalSubtitles = pendingExternalSubs)
     }
 
     fun exitPlayer() {
@@ -266,6 +269,7 @@ fun PlayerScreen(
         playSessionId = java.util.UUID.randomUUID().toString().replace("-", "")
         mediaSourceId = null
         streamUrl = null
+        pendingExternalSubs = emptyList()
         selectedSeasonId = target.seasonId ?: selectedSeasonId
         resumePosSec = if (target.userData?.played == true) 0.0
             else com.lumina.tv.data.emby.ticksToSeconds(target.userData?.playbackPositionTicks)
@@ -367,18 +371,29 @@ fun PlayerScreen(
             }
 
             // Skip extra /PlaybackInfo call when detail already carries mediaSources (saves 1 Emby/cloud roundtrip)
-            val detailMsId = detail.mediaSources.firstOrNull()?.id
-            val (msId, psId) = if (!detailMsId.isNullOrBlank()) {
-                detailMsId to playSessionId
+            val detailSource = detail.mediaSources.firstOrNull()
+            val (selectedSource, psId) = if (detailSource != null) {
+                detailSource to playSessionId
             } else {
                 val playInfo = runCatching { embyApi.getPlaybackInfo(session, currentItemId) }.getOrNull()
-                val fetchedMs = playInfo?.mediaSources?.firstOrNull()?.id
+                val fetchedSource = playInfo?.mediaSources?.firstOrNull()
                 val fetchedPs = playInfo?.playSessionId?.takeIf { it.isNotBlank() } ?: playSessionId
-                fetchedMs to fetchedPs
+                fetchedSource to fetchedPs
             }
 
+            val msId = selectedSource?.id
             mediaSourceId = msId
             playSessionId = psId
+            pendingExternalSubs = if (selectedSource != null) {
+                EmbyApiClient.buildExternalSubtitles(
+                    serverUrl = session.serverUrl,
+                    itemId = currentItemId,
+                    mediaSource = selectedSource,
+                    apiKey = session.accessToken
+                )
+            } else {
+                emptyList()
+            }
             val url = EmbyApiClient.buildDirectStreamUrl(
                 serverUrl = session.serverUrl,
                 itemId = currentItemId,
@@ -433,7 +448,7 @@ fun PlayerScreen(
     // Load URL whenever URL changes
     LaunchedEffect(controller, streamUrl) {
         val url = streamUrl ?: return@LaunchedEffect
-        controller.load(url, startPosSec = resumePosSec)
+        controller.load(url, startPosSec = resumePosSec, externalSubtitles = pendingExternalSubs)
     }
 
     // Keep selected season tab aligned with currently playing episode when opening Episodes panel

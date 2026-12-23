@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,8 +71,13 @@ class MainActivity : ComponentActivity() {
             LuminaTheme {
                 val scope = rememberCoroutineScope()
                 val session by app.serverStore.sessionFlow.collectAsState(initial = null)
+                val savedSessions by app.serverStore.savedSessionsFlow.collectAsState(initial = emptyList())
                 val prefs by app.serverStore.playerPrefsFlow.collectAsState(initial = PlayerPreferences())
                 val nav = rememberNavController()
+
+                LaunchedEffect(prefs.clientIdentity) {
+                    app.embyApi.clientIdentity = prefs.clientIdentity
+                }
 
                 val activeSession = session
                 if (activeSession == null) {
@@ -120,6 +126,7 @@ class MainActivity : ComponentActivity() {
                                 session = activeSession,
                                 embyApi = app.embyApi,
                                 store = app.serverStore,
+                                localCatalogSearchEnabled = prefs.localCatalogSearchEnabled,
                                 onOpenDetail = { item -> nav.navigate("detail/${item.id}") },
                                 onPlayEpisode = { ep ->
                                     val sec = ticksToSeconds(ep.userData?.playbackPositionTicks).toLong()
@@ -191,9 +198,28 @@ class MainActivity : ComponentActivity() {
                         composable("settings") {
                             SettingsScreen(
                                 session = activeSession,
+                                savedSessions = savedSessions,
                                 prefs = prefs,
                                 store = app.serverStore,
+                                embyApi = app.embyApi,
+                                onAddServer = { nav.navigate("add_server") },
+                                onServerSwitched = {
+                                    scope.launch { nav.popBackStack("home", inclusive = false) }
+                                },
                                 onLoggedOut = { scope.launch { nav.popBackStack("home", inclusive = false) } },
+                                onBack = { nav.popBackStack() }
+                            )
+                        }
+
+                        composable("add_server") {
+                            SetupScreen(
+                                embyApi = app.embyApi,
+                                deviceIdProvider = { app.serverStore.getOrCreateDeviceId() },
+                                onAuthenticated = { newSession ->
+                                    app.embyApi.clearSearchCatalogCache()
+                                    app.serverStore.saveSession(newSession)
+                                    nav.popBackStack("home", inclusive = false)
+                                },
                                 onBack = { nav.popBackStack() }
                             )
                         }

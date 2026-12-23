@@ -12,7 +12,11 @@ interface PlayerEngine {
     fun detachSurfaceView()
     fun attachSubtitleContainer(container: FrameLayout) {}
     fun detachSubtitleContainer() {}
-    fun load(url: String, startPosSec: Double = 0.0)
+    fun load(
+        url: String,
+        startPosSec: Double = 0.0,
+        externalSubtitles: List<ExternalSubtitle> = emptyList()
+    )
     fun togglePause()
     fun setPaused(paused: Boolean)
     fun seekRelative(deltaSeconds: Double)

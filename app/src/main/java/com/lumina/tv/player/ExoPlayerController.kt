@@ -1,6 +1,7 @@
 package com.lumina.tv.player
 
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -59,7 +60,8 @@ class ExoPlayerController(
     private val baseOkHttp: OkHttpClient,
     private val initialSubScale: Float,
     private val bufferDurationSec: Int = 120,
-    private val assRenderMode: String = "opengl"
+    private val assRenderMode: String = "opengl",
+    private val userAgent: String = "LuminaTV/1.1.0 (Android TV)"
 ) : PlayerEngine {
 
     private var player: ExoPlayer? = null
@@ -334,6 +336,7 @@ class ExoPlayerController(
             assHandler = handler
 
             val dataSourceFactory = OkHttpDataSource.Factory(mediaOkHttp)
+                .setUserAgent(userAgent)
                 .setTransferListener(speedTransferListener)
             val assSubtitleFactory = AssSubtitleParserFactory(handler)
             val subtitleFactory = ZlibUnwrappingSubtitleParserFactory(assSubtitleFactory)
@@ -453,7 +456,11 @@ class ExoPlayerController(
         assSubtitleView = null
     }
 
-    override fun load(url: String, startPosSec: Double) {
+    override fun load(
+        url: String,
+        startPosSec: Double,
+        externalSubtitles: List<ExternalSubtitle>
+    ) {
         val p = player ?: return
         rxBytesCounter.set(0L)
         _progress.value = PlaybackProgress(positionSec = startPosSec.coerceAtLeast(0.0))
@@ -468,7 +475,18 @@ class ExoPlayerController(
                 endedEof = false
             )
         }
-        val mediaItem = MediaItem.fromUri(url)
+        val subConfigs = externalSubtitles.map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(sub.mimeType)
+                .setLanguage(sub.lang)
+                .setLabel(sub.label)
+                .setSelectionFlags(if (sub.isDefault) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
+        }
+        val mediaItem = MediaItem.Builder()
+            .setUri(url)
+            .setSubtitleConfigurations(subConfigs)
+            .build()
         val startMs = (startPosSec * 1000.0).toLong().coerceAtLeast(0L)
         p.setMediaItem(mediaItem, startMs)
         p.prepare()

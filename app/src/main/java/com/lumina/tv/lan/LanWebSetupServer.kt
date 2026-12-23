@@ -1,6 +1,6 @@
 package com.lumina.tv.lan
 
-import com.lumina.tv.data.emby.EmbyApiClient
+import com.lumina.tv.data.emby.MediaServerClient
 import com.lumina.tv.data.emby.ServerSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +27,7 @@ data class LanLoginPayload(
 )
 
 class LanWebSetupServer(
-    private val embyApi: EmbyApiClient,
+    private val embyApi: MediaServerClient,
     private val deviceIdProvider: suspend () -> String,
     private val scope: CoroutineScope,
     val port: Int = 8765
@@ -237,7 +237,7 @@ class LanWebSetupServer(
             <p>填写你的 Emby 服务器信息，提交后电视将自动登录。</p>
             <form id="f">
               <label>服务器地址</label>
-              <input id="serverUrl" type="url" value="$defaultServerUrl" placeholder="http://192.168.1.97:8096" required />
+              <input id="serverUrl" type="url" value="$defaultServerUrl" placeholder="http://192.168.1.97:8096 或 https://emby.example.com" required />
               <label>用户名</label>
               <input id="username" type="text" placeholder="admin" required />
               <label>密码</label>

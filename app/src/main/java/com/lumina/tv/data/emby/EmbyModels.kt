@@ -167,7 +167,9 @@ data class MediaStream(
     @SerialName("Width") val width: Int? = null,
     @SerialName("Height") val height: Int? = null,
     @SerialName("Channels") val channels: Int? = null,
-    @SerialName("IsDefault") val isDefault: Boolean = false
+    @SerialName("IsDefault") val isDefault: Boolean = false,
+    @SerialName("IsExternal") val isExternal: Boolean = false,
+    @SerialName("DeliveryUrl") val deliveryUrl: String? = null
 )
 
 @Serializable
@@ -214,14 +216,19 @@ data class DiscoveredServer(
     @SerialName("Name") val name: String = ""
 )
 
+@Serializable
 data class ServerSession(
     val serverUrl: String,
     val serverName: String,
     val userId: String,
     val username: String,
     val accessToken: String,
-    val deviceId: String
-)
+    val deviceId: String,
+    val serverType: String = "emby"
+) {
+    val sessionKey: String
+        get() = "$serverType|${serverUrl.trimEnd('/').lowercase()}|$userId"
+}
 
 fun deduplicateResumeItems(items: List<EmbyItem>): List<EmbyItem> {
     val result = mutableListOf<EmbyItem>()
