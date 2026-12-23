@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ fun SetupScreen(
     onBack: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val kbFocus = remember { FocusRequester() }
     val serverFieldFocus = remember { FocusRequester() }
     val userFieldFocus = remember { FocusRequester() }
@@ -127,14 +129,14 @@ fun SetupScreen(
         scope.launch {
             scanning = true
             statusText = "正在扫描局域网 Emby / Jellyfin 服务器…"
-            val servers = EmbyUdpDiscovery.discover(timeoutMs = 2500)
+            val servers = EmbyUdpDiscovery.discover(timeoutMs = 2500, context = context)
             discovered = servers
             if (servers.isNotEmpty() && serverUrl.isBlank()) {
                 serverUrl = servers.first().address
                 selectedServerType = servers.first().serverType
             }
             statusText = if (servers.isEmpty()) {
-                "未自动发现服务器，可手动输入或右侧扫码快连"
+                "未自动发现服务器（局域网请放行 UDP 7359），可手动输入或右侧扫码快连"
             } else {
                 "已发现 ${servers.size} 台局域网服务器，点击可直接填入地址"
             }
