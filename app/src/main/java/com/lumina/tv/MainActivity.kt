@@ -23,6 +23,7 @@ import com.lumina.tv.data.emby.ticksToSeconds
 import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.ui.screens.detail.DetailScreen
 import com.lumina.tv.ui.screens.home.HomeScreen
+import com.lumina.tv.ui.screens.library.LibrariesScreen
 import com.lumina.tv.ui.screens.library.LibraryGridScreen
 import com.lumina.tv.ui.screens.player.PlayerScreen
 import com.lumina.tv.ui.screens.search.SearchScreen
@@ -111,6 +112,9 @@ class MainActivity : ComponentActivity() {
                                     val sec = ticksToSeconds(item.userData?.playbackPositionTicks).toLong()
                                     nav.navigate("player/${item.id}/$sec")
                                 },
+                                onOpenLibraries = {
+                                    nav.navigate("libraries")
+                                },
                                 onOpenLibrary = { lib ->
                                     val encName = URLEncoder.encode(lib.name, "UTF-8")
                                     nav.navigate("library/${lib.id}/$encName")
@@ -121,6 +125,18 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = {
                                     nav.navigate("settings")
                                 }
+                            )
+                        }
+
+                        composable("libraries") {
+                            LibrariesScreen(
+                                session = activeSession,
+                                embyApi = app.embyApi,
+                                onOpenLibrary = { lib ->
+                                    val encName = URLEncoder.encode(lib.name, "UTF-8")
+                                    nav.navigate("library/${lib.id}/$encName")
+                                },
+                                onBack = { nav.popBackStack() }
                             )
                         }
 

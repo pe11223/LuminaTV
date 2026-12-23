@@ -3,12 +3,14 @@ package com.lumina.tv.ui.screens.home
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,13 +19,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +42,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -44,23 +50,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
 import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.ui.components.ContinueCard
-import com.lumina.tv.ui.components.LibraryCard
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.components.SpecBadge
+import com.lumina.tv.ui.icons.LuminaIcons
 import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
 import com.lumina.tv.ui.theme.LuminaGlass
 import com.lumina.tv.ui.theme.ambientBackdropBlur
 import com.lumina.tv.ui.theme.liquidGlass
 import com.lumina.tv.ui.theme.luminaAmbientBackdrop
-import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -76,22 +82,41 @@ fun HomeScreen(
     embyApi: EmbyApiClient,
     onOpenDetail: (EmbyItem) -> Unit,
     onPlayDirect: (EmbyItem) -> Unit,
+    onOpenLibraries: () -> Unit,
     onOpenLibrary: (EmbyItem) -> Unit,
+    onOpenDiscover: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val listState = rememberLazyListState()
     val exitConfirmFocus = remember { FocusRequester() }
     var showExitDialog by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
     var resumeItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
-    var libraries by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var recommendedItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var randomItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var favoriteItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
     var latestItems by remember { mutableStateOf<List<EmbyItem>>(emptyList()) }
+    var libraryShelves by remember { mutableStateOf<List<Pair<EmbyItem, List<EmbyItem>>>>(emptyList()) }
+
     var focusedHeroCandidate by remember { mutableStateOf<EmbyItem?>(null) }
     var heroItem by remember { mutableStateOf<EmbyItem?>(null) }
     var clockText by remember { mutableStateOf("") }
+
+    val isScrolledDown by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120
+        }
+    }
+    val scrollDimAlpha by animateFloatAsState(
+        targetValue = if (isScrolledDown) 0.62f else 0f,
+        animationSpec = tween(260),
+        label = "heroScrollDim"
+    )
 
     LaunchedEffect(focusedHeroCandidate) {
         val next = focusedHeroCandidate ?: return@LaunchedEffect
@@ -126,20 +151,65 @@ fun HomeScreen(
             runCatching {
                 coroutineScope {
                     val resD = async { embyApi.getResumeItems(session, limit = 14) }
-                    val viewsD = async { embyApi.getViews(session) }
-                    val latestD = async { embyApi.getLatestItems(session, limit = 18) }
-                    Triple(resD.await(), viewsD.await(), latestD.await())
+                    val recD = async { runCatching { embyApi.getRecommendedItems(session, limit = 18) }.getOrDefault(emptyList()) }
+                    val viewsD = async { runCatching { embyApi.getViews(session) }.getOrDefault(emptyList()) }
+                    val latestD = async { embyApi.getLatestItems(session, limit = 24) }
+                    listOf(resD.await(), recD.await(), viewsD.await(), latestD.await())
                 }
-            }.onSuccess { (res, views, latest) ->
+            }.onSuccess { result ->
+                @Suppress("UNCHECKED_CAST")
+                val res = result[0] as List<EmbyItem>
+                @Suppress("UNCHECKED_CAST")
+                val rec = result[1] as List<EmbyItem>
+                @Suppress("UNCHECKED_CAST")
+                val views = result[2] as List<EmbyItem>
+                @Suppress("UNCHECKED_CAST")
+                val latest = result[3] as List<EmbyItem>
+
                 resumeItems = res
-                libraries = views
+                recommendedItems = rec
                 latestItems = latest
-                val initialHero = res.firstOrNull() ?: latest.firstOrNull() ?: heroItem
+                val initialHero = res.firstOrNull() ?: rec.firstOrNull() ?: latest.firstOrNull() ?: heroItem
                 heroItem = initialHero
                 focusedHeroCandidate = initialHero
                 loading = false
+
+                // Phase 2: fill lower poster shelves asynchronously so cold launch stays instant
+                launch {
+                    val (rand, fav, shelves) = coroutineScope {
+                        val randD = async {
+                            runCatching { embyApi.getRandomDiscoverItems(session, limit = 18) }.getOrDefault(emptyList())
+                        }
+                        val favD = async {
+                            runCatching { embyApi.getFavoriteItems(session, limit = 18) }.getOrDefault(emptyList())
+                        }
+                        val shelfDefs = views.take(4).map { lib ->
+                            async {
+                                val items = runCatching {
+                                    embyApi.getLibraryItems(
+                                        session = session,
+                                        parentId = lib.id,
+                                        startIndex = 0,
+                                        limit = 16,
+                                        sortBy = "DateCreated,SortName",
+                                        sortOrder = "Descending"
+                                    ).items
+                                }.getOrDefault(emptyList())
+                                lib to items
+                            }
+                        }
+                        Triple(
+                            randD.await(),
+                            favD.await(),
+                            shelfDefs.map { it.await() }.filter { it.second.isNotEmpty() }
+                        )
+                    }
+                    randomItems = rand
+                    favoriteItems = fav
+                    libraryShelves = shelves
+                }
             }.onFailure { err ->
-                errorMsg = err.message ?: "无法连接到 Emby 服务器"
+                errorMsg = err.message ?: "无法连接到媒体服务器"
                 loading = false
             }
         }
@@ -154,148 +224,223 @@ fun HomeScreen(
             .fillMaxSize()
             .luminaAmbientBackdrop()
     ) {
-        // Wrap content in blur container so modal exit dialog blurs backdrop cleanly on API 31+
+        // Blur wrapper so Exit modal cleanly blurs the full-bleed backdrop on Android 12+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .ambientBackdropBlur(enabled = showExitDialog, radius = 16.dp)
         ) {
-            // Upper full-bleed Hero Backdrop with smooth cinema scrim (zero blur cost on API 28)
+            // Full-bleed Hero Backdrop spanning the entire TV screen
             HomeHeroBackdrop(
                 heroItem = heroItem,
                 serverUrl = session.serverUrl,
-                serverType = session.serverType
+                serverType = session.serverType,
+                scrollDimAlpha = scrollDimAlpha
             )
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Minimalist floating Liquid Glass top bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 44.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .liquidGlass(shape = RoundedCornerShape(26.dp), tone = GlassTone.PANEL)
-                            .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
-                    ) {
-                        Text(
-                            text = "LUMINA",
-                            color = LuminaColors.Accent,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
-                        TopNavChip(text = "首页", selected = true, onClick = { loadHome() })
-                        TopNavChip(text = "搜索", selected = false, onClick = onOpenSearch)
-                        TopNavChip(text = "刷新", selected = false, onClick = { loadHome() })
-                        TopNavChip(text = "设置", selected = false, onClick = onOpenSettings)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.SUBTLE)
-                            .padding(horizontal = 16.dp, vertical = 7.dp)
-                    ) {
-                        Text(text = session.username, color = LuminaColors.TextSecondary, fontSize = 13.sp)
-                        Text(
-                            text = clockText,
-                            color = LuminaColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
             if (errorMsg != null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(errorMsg!!, color = LuminaColors.Danger, fontSize = 16.sp)
-                        Spacer(Modifier.height(14.dp))
-                        LuminaButton("重试连接", primary = true, onClick = { loadHome() })
+                Column(Modifier.fillMaxSize()) {
+                    HomeTopBar(
+                        username = session.username,
+                        clockText = clockText,
+                        onRefresh = { loadHome() },
+                        onOpenLibraries = onOpenLibraries,
+                        onOpenDiscover = onOpenDiscover,
+                        onOpenSearch = onOpenSearch,
+                        onOpenSettings = onOpenSettings
+                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(errorMsg!!, color = LuminaColors.Danger, fontSize = 16.sp)
+                            Spacer(Modifier.height(14.dp))
+                            LuminaButton("重试连接", primary = true, onClick = { loadHome() })
+                        }
                     }
                 }
-            } else if (loading && resumeItems.isEmpty() && latestItems.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("正在加载媒体库…", color = LuminaColors.TextSecondary, fontSize = 16.sp)
+            } else if (loading && resumeItems.isEmpty() && recommendedItems.isEmpty() && latestItems.isEmpty()) {
+                Column(Modifier.fillMaxSize()) {
+                    HomeTopBar(
+                        username = session.username,
+                        clockText = clockText,
+                        onRefresh = { loadHome() },
+                        onOpenLibraries = onOpenLibraries,
+                        onOpenDiscover = onOpenDiscover,
+                        onOpenSearch = onOpenSearch,
+                        onOpenSettings = onOpenSettings
+                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("正在加载媒体库…", color = LuminaColors.TextSecondary, fontSize = 16.sp)
+                    }
                 }
             } else {
-                // Hero title & summary area
-                heroItem?.let { hero -> HomeHeroInfo(hero) }
+                val usingRecAsPrimaryShelf = resumeItems.isEmpty() && recommendedItems.isNotEmpty()
+                val usingLatestAsPrimaryShelf = resumeItems.isEmpty() && recommendedItems.isEmpty() && latestItems.isNotEmpty()
 
-                // Content rows
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    if (resumeItems.isNotEmpty()) {
-                        item {
-                            SectionTitle("继续观看")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val screenHeight = maxHeight
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 42.dp)
+                    ) {
+                        // First full-screen viewport: floating top nav, spacious hero backdrop, bottom-pinned shelf
+                        item(key = "hero_viewport") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(screenHeight),
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                items(resumeItems, key = { "resume_${it.id}" }) { item ->
-                                    ContinueCard(
-                                        item = item,
-                                        serverUrl = session.serverUrl,
-                                        serverType = session.serverType,
-                                        onFocused = { focusedHeroCandidate = item },
-                                        onClick = { onPlayDirect(item) }
-                                    )
+                                HomeTopBar(
+                                    username = session.username,
+                                    clockText = clockText,
+                                    onRefresh = { loadHome() },
+                                    onOpenLibraries = onOpenLibraries,
+                                    onOpenDiscover = onOpenDiscover,
+                                    onOpenSearch = onOpenSearch,
+                                    onOpenSettings = onOpenSettings
+                                )
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 18.dp)
+                                ) {
+                                    heroItem?.let { hero -> HomeHeroInfo(hero) }
+                                    Spacer(Modifier.height(10.dp))
+
+                                    when {
+                                        resumeItems.isNotEmpty() -> {
+                                            SectionTitle("继续观看")
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                items(resumeItems, key = { "resume_${it.id}" }) { item ->
+                                                    ContinueCard(
+                                                        item = item,
+                                                        serverUrl = session.serverUrl,
+                                                        serverType = session.serverType,
+                                                        onFocused = { focusedHeroCandidate = item },
+                                                        onClick = { onPlayDirect(item) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        usingRecAsPrimaryShelf -> {
+                                            SectionTitle("为你推荐")
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                items(recommendedItems, key = { "hero_rec_${it.id}" }) { item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        serverUrl = session.serverUrl,
+                                                        serverType = session.serverType,
+                                                        onFocused = { focusedHeroCandidate = item },
+                                                        onClick = { onOpenDetail(item) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        usingLatestAsPrimaryShelf -> {
+                                            SectionTitle("最近添加")
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                items(latestItems, key = { "hero_latest_${it.id}" }) { item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        serverUrl = session.serverUrl,
+                                                        serverType = session.serverType,
+                                                        onFocused = { focusedHeroCandidate = item },
+                                                        onClick = { onOpenDetail(item) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (libraries.isNotEmpty()) {
-                        item {
-                            SectionTitle("媒体库")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(libraries, key = { "lib_${it.id}" }) { lib ->
-                                    LibraryCard(
-                                        item = lib,
-                                        serverUrl = session.serverUrl,
-                                        serverType = session.serverType,
-                                        onClick = { onOpenLibrary(lib) }
-                                    )
-                                }
+                        // Lower poster shelves: recommendations, random discovery, favorites, latest, per-library posters
+                        if (!usingRecAsPrimaryShelf && recommendedItems.isNotEmpty()) {
+                            item(key = "shelf_recommended") {
+                                PosterShelf(
+                                    title = "为你推荐 · 高分口碑",
+                                    items = recommendedItems,
+                                    keyPrefix = "rec",
+                                    serverUrl = session.serverUrl,
+                                    serverType = session.serverType,
+                                    onFocused = { focusedHeroCandidate = it },
+                                    onOpenDetail = onOpenDetail
+                                )
                             }
                         }
-                    }
 
-                    if (latestItems.isNotEmpty()) {
-                        item {
-                            SectionTitle("最近添加")
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                items(latestItems, key = { "latest_${it.id}" }) { item ->
-                                    PosterCard(
-                                        item = item,
-                                        serverUrl = session.serverUrl,
-                                        serverType = session.serverType,
-                                        onFocused = { focusedHeroCandidate = item },
-                                        onClick = { onOpenDetail(item) }
-                                    )
-                                }
+                        if (randomItems.isNotEmpty()) {
+                            item(key = "shelf_random") {
+                                PosterShelf(
+                                    title = "猜你想看 · 随机发现",
+                                    items = randomItems,
+                                    keyPrefix = "rand",
+                                    serverUrl = session.serverUrl,
+                                    serverType = session.serverType,
+                                    onFocused = { focusedHeroCandidate = it },
+                                    onOpenDetail = onOpenDetail
+                                )
+                            }
+                        }
+
+                        if (favoriteItems.isNotEmpty()) {
+                            item(key = "shelf_favorites") {
+                                PosterShelf(
+                                    title = "我的收藏",
+                                    items = favoriteItems,
+                                    keyPrefix = "fav",
+                                    serverUrl = session.serverUrl,
+                                    serverType = session.serverType,
+                                    onFocused = { focusedHeroCandidate = it },
+                                    onOpenDetail = onOpenDetail
+                                )
+                            }
+                        }
+
+                        if (!usingLatestAsPrimaryShelf && latestItems.isNotEmpty()) {
+                            item(key = "shelf_latest") {
+                                PosterShelf(
+                                    title = "最近添加",
+                                    items = latestItems,
+                                    keyPrefix = "latest",
+                                    serverUrl = session.serverUrl,
+                                    serverType = session.serverType,
+                                    onFocused = { focusedHeroCandidate = it },
+                                    onOpenDetail = onOpenDetail
+                                )
+                            }
+                        }
+
+                        libraryShelves.forEach { (lib, items) ->
+                            item(key = "shelf_lib_${lib.id}") {
+                                PosterShelf(
+                                    title = lib.name,
+                                    items = items,
+                                    keyPrefix = "lib_${lib.id}",
+                                    serverUrl = session.serverUrl,
+                                    serverType = session.serverType,
+                                    onFocused = { focusedHeroCandidate = it },
+                                    onOpenDetail = onOpenDetail,
+                                    onSeeAll = { onOpenLibrary(lib) }
+                                )
                             }
                         }
                     }
                 }
             }
-        }
         }
 
         if (showExitDialog) {
@@ -342,48 +487,215 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HomeTopBar(
+    username: String,
+    clockText: String,
+    onRefresh: () -> Unit,
+    onOpenLibraries: () -> Unit,
+    onOpenDiscover: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 44.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .liquidGlass(shape = RoundedCornerShape(26.dp), tone = GlassTone.PANEL)
+                .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+        ) {
+            Text(
+                text = "LUMINA",
+                color = LuminaColors.Accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+            TopNavChip(text = "首页", selected = true, onClick = onRefresh)
+            TopNavChip(text = "媒体库", selected = false, onClick = onOpenLibraries)
+            TopNavChip(text = "分类", selected = false, onClick = onOpenDiscover)
+            TopNavChip(text = "搜索", selected = false, onClick = onOpenSearch)
+            TopNavChip(text = "刷新", selected = false, onClick = onRefresh)
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .height(38.dp)
+                    .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.SUBTLE)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Text(text = username, color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                Text(
+                    text = clockText,
+                    color = LuminaColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            SettingsGearButton(onClick = onOpenSettings)
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SettingsGearButton(onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.10f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "gearScale"
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(38.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .liquidGlass(
+                shape = CircleShape,
+                tone = GlassTone.SUBTLE,
+                focused = focused,
+                borderWidth = if (focused) 2.dp else 1.dp
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = LuminaIcons.Settings,
+            contentDescription = "设置",
+            tint = if (focused) LuminaColors.Accent else LuminaColors.TextPrimary,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PosterShelf(
+    title: String,
+    items: List<EmbyItem>,
+    keyPrefix: String,
+    serverUrl: String,
+    serverType: String,
+    onFocused: (EmbyItem) -> Unit,
+    onOpenDetail: (EmbyItem) -> Unit,
+    onSeeAll: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 22.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 44.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = LuminaColors.TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (onSeeAll != null) {
+                LuminaButton(
+                    text = "查看全部 →",
+                    compact = true,
+                    onClick = onSeeAll
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(items, key = { "${keyPrefix}_${it.id}" }) { item ->
+                PosterCard(
+                    item = item,
+                    serverUrl = serverUrl,
+                    serverType = serverType,
+                    onFocused = { onFocused(item) },
+                    onClick = { onOpenDetail(item) }
+                )
+            }
+        }
+    }
+}
+
 private val HeroHorizScrim = Brush.horizontalGradient(
-    0f to Color(0xEE0B0E14),
-    0.55f to Color(0x990B0E14),
-    1f to Color(0x220B0E14)
+    0f to Color(0xDC080B12),
+    0.42f to Color(0x78080B12),
+    0.72f to Color(0x24080B12),
+    1f to Color(0x12080B12)
 )
 private val HeroVertScrim = Brush.verticalGradient(
-    0f to Color(0x660B0E14),
-    0.45f to Color.Transparent,
-    1f to LuminaColors.Bg
+    0f to Color(0x52080B12),
+    0.28f to Color.Transparent,
+    0.58f to Color(0x4A080B12),
+    0.82f to Color(0xBA080B12),
+    1f to Color(0xF0080B12)
 )
 
 @Composable
 private fun HomeHeroBackdrop(
     heroItem: EmbyItem?,
     serverUrl: String,
-    serverType: String = "emby"
+    serverType: String = "emby",
+    scrollDimAlpha: Float = 0f
 ) {
-    Crossfade(
-        targetState = heroItem,
-        animationSpec = tween(360),
-        label = "heroBackdrop",
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(340.dp)
-    ) { target ->
-        val bgUrl = remember(target?.id, serverUrl, serverType) {
-            val pair = target?.primaryBackdropTarget
-            if (pair != null) {
-                EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280, serverType)
-            } else null
-        }
-        Box(Modifier.fillMaxSize()) {
-            if (bgUrl != null) {
-                AsyncImage(
-                    model = bgUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Crossfade(
+            targetState = heroItem,
+            animationSpec = tween(360),
+            label = "heroBackdrop",
+            modifier = Modifier.fillMaxSize()
+        ) { target ->
+            val bgUrl = remember(target?.id, serverUrl, serverType) {
+                val pair = target?.primaryBackdropTarget
+                if (pair != null) {
+                    EmbyApiClient.buildImageUrl(serverUrl, pair.first, pair.second, "Backdrop", 1280, serverType)
+                } else null
             }
-            Box(Modifier.fillMaxSize().background(HeroHorizScrim))
-            Box(Modifier.fillMaxSize().background(HeroVertScrim))
+            Box(Modifier.fillMaxSize()) {
+                if (bgUrl != null) {
+                    AsyncImage(
+                        model = bgUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(Modifier.fillMaxSize().background(HeroHorizScrim))
+                Box(Modifier.fillMaxSize().background(HeroVertScrim))
+            }
+        }
+        if (scrollDimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF080B12).copy(alpha = scrollDimAlpha))
+            )
         }
     }
 }
@@ -393,35 +705,36 @@ private fun HomeHeroBackdrop(
 private fun HomeHeroInfo(hero: EmbyItem) {
     Column(
         modifier = Modifier
-            .fillMaxWidth(0.56f)
-            .padding(start = 44.dp, top = 8.dp, bottom = 14.dp)
+            .fillMaxWidth(0.58f)
+            .padding(start = 44.dp)
     ) {
         Text(
             text = hero.displayTitle,
             color = LuminaColors.TextPrimary,
-            fontSize = 28.sp,
+            fontSize = 30.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(7.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            hero.displaySubtitle?.let { SpecBadge(it, accent = true) }
+            hero.displaySubtitle?.let { SpecBadge(it, accent = true, onVideo = true) }
             hero.communityRating?.takeIf { it > 0 }?.let {
-                SpecBadge("★ %.1f".format(it))
+                SpecBadge("★ %.1f".format(it), onVideo = true)
             }
-            hero.mediaBadges.take(3).forEach { SpecBadge(it) }
+            hero.genres.take(2).forEach { SpecBadge(it, onVideo = true) }
+            hero.mediaBadges.take(2).forEach { SpecBadge(it, onVideo = true) }
         }
         if (!hero.overview.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
                 text = hero.overview,
-                color = Color(0xFFCBD5E1),
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
+                color = Color(0xFFDCE4F0),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -435,7 +748,7 @@ private fun SectionTitle(title: String) {
     Text(
         text = title,
         color = LuminaColors.TextPrimary,
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 44.dp, vertical = 2.dp)
     )
@@ -465,7 +778,7 @@ private fun TopNavChip(text: String, selected: Boolean, onClick: () -> Unit) {
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         Text(
             text = text,
