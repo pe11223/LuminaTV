@@ -1,6 +1,7 @@
 package com.lumina.tv.ui.screens.detail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +50,12 @@ import com.lumina.tv.data.emby.sortSeriesSeasons
 import com.lumina.tv.data.emby.ticksToSeconds
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.SpecBadge
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.LuminaGlass
+import com.lumina.tv.ui.theme.ambientBackdropBlur
+import com.lumina.tv.ui.theme.liquidGlass
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -127,23 +133,25 @@ fun DetailScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LuminaColors.Bg)
+            .luminaAmbientBackdrop()
     ) {
         if (bgUrl != null) {
             AsyncImage(
                 model = bgUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .ambientBackdropBlur(enabled = true, radius = 10.dp)
             )
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to Color(0xAA0B0E14),
-                            0.45f to Color(0xCC0B0E14),
-                            1f to Color(0xF50B0E14)
+                            0f to Color(0x9A080B12),
+                            0.45f to Color(0xC2080B12),
+                            1f to Color(0xF0080B12)
                         )
                     )
             )
@@ -188,6 +196,7 @@ fun DetailScreen(
                             .width(176.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(14.dp))
+                            .border(1.25.dp, LuminaGlass.RimUnfocused, RoundedCornerShape(14.dp))
                             .background(LuminaColors.Surface)
                     )
 
@@ -340,8 +349,7 @@ private fun EpisodeCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xBB0B0E14))
+                        .liquidGlass(shape = RoundedCornerShape(7.dp), tone = GlassTone.PILL, borderWidth = 0.75.dp)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(badge, color = LuminaColors.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)

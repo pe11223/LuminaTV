@@ -10,10 +10,12 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,7 +102,10 @@ import com.lumina.tv.player.PlayerEngine
 import com.lumina.tv.player.formatNetworkSpeed
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.SpecBadge
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.LuminaGlass
+import com.lumina.tv.ui.theme.liquidGlass
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -752,8 +758,7 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xEE131926))
+                    .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.MODAL, borderWidth = 1.25.dp)
                     .padding(28.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -783,8 +788,7 @@ fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xCC0B0E14))
+                    .liquidGlass(shape = RoundedCornerShape(20.dp), tone = GlassTone.PILL)
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -807,8 +811,7 @@ fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xDD0B0E14))
+                    .liquidGlass(shape = RoundedCornerShape(20.dp), tone = GlassTone.PILL)
                     .padding(horizontal = 22.dp, vertical = 10.dp)
             ) {
                 Text(
@@ -855,21 +858,27 @@ fun PlayerScreen(
                     }
                 }
 
-                // Bottom bar
-                Column(
+                // Bottom floating Liquid Glass dock
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .background(BottomOsdScrim)
-                        .padding(start = 40.dp, end = 40.dp, top = 16.dp, bottom = 16.dp)
+                        .padding(horizontal = 32.dp, vertical = 16.dp)
                 ) {
-                    PlayerSeekBar(progressFlow = controller.progress)
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(shape = RoundedCornerShape(24.dp), tone = GlassTone.PANEL, borderWidth = 1.dp)
+                            .padding(horizontal = 22.dp, vertical = 14.dp)
                     ) {
+                        PlayerSeekBar(progressFlow = controller.progress)
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                         val playLabel = if (playState.isPlaying) "暂停" else "播放"
                         OsdCircleButton(
                             icon = if (playState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -983,9 +992,8 @@ fun PlayerScreen(
                         if (focusedActionLabel.isNotBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x88131926))
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .liquidGlass(shape = RoundedCornerShape(20.dp), tone = GlassTone.PILL)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = focusedActionLabel,
@@ -996,6 +1004,7 @@ fun PlayerScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1013,8 +1022,7 @@ fun PlayerScreen(
             Column(
                 modifier = Modifier
                     .width(340.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xEE131926))
+                    .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.MODAL, borderWidth = 1.25.dp)
                     .padding(20.dp)
             ) {
                 when (activePanel) {
@@ -1281,9 +1289,8 @@ private fun BufferingSpeedPill(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xBB0B0E14))
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .liquidGlass(shape = RoundedCornerShape(20.dp), tone = GlassTone.PILL)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         Text(
             text = if (hasSpeed) formatNetworkSpeed(progress.networkSpeedBytesPerSec) else "连接中…",
@@ -1364,26 +1371,27 @@ private fun OsdCircleButton(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        primary && focused -> LuminaColors.Accent
-        primary -> Color(0xFF0EA5E9)
-        focused -> Color(0xFF263552)
-        else -> Color(0x88131926)
-    }
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) 1.12f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "circleBtnScale"
+    )
     val fg = if (primary) LuminaColors.AccentOn else LuminaColors.TextPrimary
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(44.dp)
-            .tvFocusHighlight(
-                focused = focused,
+            .graphicsLayer {
+                scaleX = animScale
+                scaleY = animScale
+            }
+            .liquidGlass(
                 shape = CircleShape,
-                scale = 1.12f,
-                borderWidth = 2.5.dp,
-                borderColor = if (primary) Color.White else LuminaColors.Accent
+                tone = if (primary) GlassTone.PRIMARY else GlassTone.SUBTLE,
+                focused = focused,
+                borderWidth = if (focused) 2.dp else 1.dp
             )
-            .background(bg)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -1438,16 +1446,22 @@ private fun PanelRow(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .tvFocusHighlight(focused, RoundedCornerShape(8.dp), scale = 1.02f, borderWidth = 2.dp)
+            .tvFocusHighlight(focused, rowShape, scale = 1.02f, borderWidth = 1.75.dp)
             .background(
                 when {
-                    selected -> LuminaColors.AccentSoft
-                    focused -> Color(0xFF263552)
-                    else -> Color(0x550B0E14)
-                }
+                    selected && focused -> Color(0x4638BDF8)
+                    selected -> Color(0x2E38BDF8)
+                    focused -> Color(0x26FFFFFF)
+                    else -> Color(0x18FFFFFF)
+                },
+                rowShape
+            )
+            .then(
+                if (!focused && selected) Modifier.border(1.dp, LuminaGlass.RimPrimary, rowShape) else Modifier
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)

@@ -8,6 +8,7 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import com.lumina.tv.ui.screens.player.PlayerScreen
 import com.lumina.tv.ui.screens.search.SearchScreen
 import com.lumina.tv.ui.screens.settings.SettingsScreen
 import com.lumina.tv.ui.screens.setup.SetupScreen
+import com.lumina.tv.ui.theme.LocalLiquidGlassBlurEnabled
 import com.lumina.tv.ui.theme.LuminaTheme
 import kotlinx.coroutines.launch
 import java.net.URLDecoder
@@ -79,6 +81,7 @@ class MainActivity : ComponentActivity() {
                     app.embyApi.clientIdentity = prefs.clientIdentity
                 }
 
+                CompositionLocalProvider(LocalLiquidGlassBlurEnabled provides prefs.liquidGlassBlurEnabled) {
                 val activeSession = session
                 if (activeSession == null) {
                     SetupScreen(
@@ -224,6 +227,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
                 }
             }
         }

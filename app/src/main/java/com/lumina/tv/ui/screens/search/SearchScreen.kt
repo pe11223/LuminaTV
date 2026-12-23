@@ -61,7 +61,10 @@ import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.components.TvKeyboardMode
 import com.lumina.tv.ui.components.TvOnScreenKeyboard
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.liquidGlass
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -302,7 +305,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(LuminaColors.Bg)
+            .luminaAmbientBackdrop()
             .padding(horizontal = 44.dp, vertical = 22.dp)
     ) {
         // Header row: Back + Title + Filter chips
@@ -568,9 +571,12 @@ private fun HistoryChip(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .tvFocusHighlight(focused, RoundedCornerShape(16.dp), scale = 1.05f, borderWidth = 2.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (focused) Color(0xFF263552) else LuminaColors.Surface)
+            .liquidGlass(
+                shape = RoundedCornerShape(18.dp),
+                tone = GlassTone.SUBTLE,
+                focused = focused,
+                borderWidth = if (focused) 2.dp else 1.dp
+            )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)

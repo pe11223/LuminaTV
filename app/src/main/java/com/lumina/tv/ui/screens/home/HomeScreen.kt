@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +54,12 @@ import com.lumina.tv.ui.components.LibraryCard
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.components.SpecBadge
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.LuminaGlass
+import com.lumina.tv.ui.theme.ambientBackdropBlur
+import com.lumina.tv.ui.theme.liquidGlass
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -146,53 +152,66 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LuminaColors.Bg)
+            .luminaAmbientBackdrop()
     ) {
-        // Upper full-bleed Hero Backdrop with smooth cinema scrim (zero blur cost on API 28)
-        HomeHeroBackdrop(
-            heroItem = heroItem,
-            serverUrl = session.serverUrl,
-            serverType = session.serverType
-        )
+        // Wrap content in blur container so modal exit dialog blurs backdrop cleanly on API 31+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .ambientBackdropBlur(enabled = showExitDialog, radius = 16.dp)
+        ) {
+            // Upper full-bleed Hero Backdrop with smooth cinema scrim (zero blur cost on API 28)
+            HomeHeroBackdrop(
+                heroItem = heroItem,
+                serverUrl = session.serverUrl,
+                serverType = session.serverType
+            )
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Minimalist top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 44.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Minimalist floating Liquid Glass top bar
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 44.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "LUMINA",
-                        color = LuminaColors.Accent,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
-                    TopNavChip(text = "首页", selected = true, onClick = { loadHome() })
-                    TopNavChip(text = "搜索", selected = false, onClick = onOpenSearch)
-                    TopNavChip(text = "刷新", selected = false, onClick = { loadHome() })
-                    TopNavChip(text = "设置", selected = false, onClick = onOpenSettings)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .liquidGlass(shape = RoundedCornerShape(26.dp), tone = GlassTone.PANEL)
+                            .padding(start = 18.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                    ) {
+                        Text(
+                            text = "LUMINA",
+                            color = LuminaColors.Accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        TopNavChip(text = "首页", selected = true, onClick = { loadHome() })
+                        TopNavChip(text = "搜索", selected = false, onClick = onOpenSearch)
+                        TopNavChip(text = "刷新", selected = false, onClick = { loadHome() })
+                        TopNavChip(text = "设置", selected = false, onClick = onOpenSettings)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.SUBTLE)
+                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                    ) {
+                        Text(text = session.username, color = LuminaColors.TextSecondary, fontSize = 13.sp)
+                        Text(
+                            text = clockText,
+                            color = LuminaColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(text = session.username, color = LuminaColors.TextSecondary, fontSize = 13.sp)
-                    Text(
-                        text = clockText,
-                        color = LuminaColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
 
             if (errorMsg != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -277,20 +296,20 @@ fun HomeScreen(
                 }
             }
         }
+        }
 
         if (showExitDialog) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xBB06090F))
+                    .background(Color(0x8806090F))
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xF5131926))
-                        .padding(horizontal = 34.dp, vertical = 28.dp)
+                        .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.MODAL, borderWidth = 1.25.dp)
+                        .padding(horizontal = 36.dp, vertical = 30.dp)
                 ) {
                     Text(
                         text = "退出 Lumina TV？",
@@ -426,25 +445,33 @@ private fun SectionTitle(title: String) {
 @Composable
 private fun TopNavChip(text: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val chipShape = RoundedCornerShape(20.dp)
     Box(
         modifier = Modifier
-            .tvFocusHighlight(focused, RoundedCornerShape(8.dp), scale = 1.05f, borderWidth = 1.5.dp)
+            .clip(chipShape)
             .background(
                 when {
-                    focused -> LuminaColors.SurfaceElevated
-                    selected -> LuminaColors.AccentSoft
+                    focused -> Color(0x36FFFFFF)
+                    selected -> Color(0x2E38BDF8)
                     else -> Color.Transparent
+                }
+            )
+            .then(
+                when {
+                    focused -> Modifier.border(1.5.dp, LuminaGlass.RimFocused, chipShape)
+                    selected -> Modifier.border(1.dp, LuminaGlass.RimPrimary, chipShape)
+                    else -> Modifier
                 }
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 15.dp, vertical = 6.dp)
     ) {
         Text(
             text = text,
             color = if (selected || focused) LuminaColors.TextPrimary else LuminaColors.TextSecondary,
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium
         )
     }
 }

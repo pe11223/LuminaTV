@@ -1,5 +1,7 @@
 package com.lumina.tv.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +25,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -30,14 +33,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Text
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
-import com.lumina.tv.ui.theme.tvFocusHighlight
+import com.lumina.tv.ui.theme.liquidGlass
 
 enum class TvKeyboardMode { URL, TEXT, SEARCH }
 
-private val KbCardShape = RoundedCornerShape(14.dp)
-private val KbKeyShape = RoundedCornerShape(7.dp)
-private val KbChipShape = RoundedCornerShape(8.dp)
+private val KbCardShape = RoundedCornerShape(18.dp)
+private val KbKeyShape = RoundedCornerShape(8.dp)
+private val KbChipShape = RoundedCornerShape(9.dp)
 
 private val DIGIT_ROW = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 private val ALPHA_ROW_1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
@@ -88,8 +92,7 @@ fun TvOnScreenKeyboard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(KbCardShape)
-            .background(Color(0xE0131926))
+            .liquidGlass(shape = KbCardShape, tone = GlassTone.PANEL)
             .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(rowGap)
     ) {
@@ -326,14 +329,11 @@ private fun KbKeyButton(
     fontSizeSp: Int = 13
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        accent && focused -> LuminaColors.Accent
-        accent -> Color(0xFF0EA5E9)
-        selected && focused -> Color(0xFF1E3A5F)
-        selected -> LuminaColors.AccentSoft
-        focused -> Color(0xFF2B3B5C)
-        else -> Color(0xFF0B0E14)
-    }
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) 1.07f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "kbKeyScale"
+    )
     val fg = when {
         accent -> LuminaColors.AccentOn
         selected -> LuminaColors.Accent
@@ -344,14 +344,20 @@ private fun KbKeyButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .height(height)
-            .tvFocusHighlight(
-                focused = focused,
+            .graphicsLayer {
+                scaleX = animScale
+                scaleY = animScale
+            }
+            .liquidGlass(
                 shape = KbKeyShape,
-                scale = 1.07f,
-                borderWidth = 2.dp,
-                borderColor = if (accent) Color.White else LuminaColors.Accent
+                tone = when {
+                    accent -> GlassTone.PRIMARY
+                    selected -> GlassTone.PANEL
+                    else -> GlassTone.SUBTLE
+                },
+                focused = focused || selected,
+                borderWidth = if (focused) 2.dp else 0.75.dp
             )
-            .background(bg)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp)

@@ -1,6 +1,9 @@
 package com.lumina.tv.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,12 +42,16 @@ import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.lumina.tv.data.emby.EmbyApiClient
 import com.lumina.tv.data.emby.EmbyItem
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.LuminaGlass
+import com.lumina.tv.ui.theme.liquidGlass
 import com.lumina.tv.ui.theme.tvFocusHighlight
 
 private val CardShape12 = RoundedCornerShape(12.dp)
-private val CardShape10 = RoundedCornerShape(10.dp)
-private val BadgeShape6 = RoundedCornerShape(6.dp)
+private val ButtonShape12 = RoundedCornerShape(12.dp)
+private val BadgeShape8 = RoundedCornerShape(8.dp)
+private val MiniGlassBadgeShape = RoundedCornerShape(7.dp)
 private val ContinueCardScrim = Brush.verticalGradient(
     0f to Color.Transparent,
     0.55f to Color.Transparent,
@@ -63,16 +71,18 @@ private val PosterCardScrim = Brush.verticalGradient(
 @Composable
 fun SpecBadge(text: String, accent: Boolean = false, onVideo: Boolean = false) {
     val bg = when {
-        onVideo && accent -> Color(0xCC0B1F33)
-        onVideo -> Color(0x990B0E14)
-        accent -> LuminaColors.AccentSoft
-        else -> Color(0x33FFFFFF)
+        onVideo && accent -> Color(0xCE0B2338)
+        onVideo -> Color(0xAA080D16)
+        accent -> Color(0x3638BDF8)
+        else -> Color(0x28E2E8F0)
     }
+    val rim = if (accent) LuminaGlass.RimPrimary else LuminaGlass.RimUnfocused
     Box(
         modifier = Modifier
-            .clip(BadgeShape6)
+            .clip(BadgeShape8)
             .background(bg)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
+            .border(0.75.dp, rim, BadgeShape8)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(
             text = text,
@@ -133,8 +143,7 @@ fun ContinueCard(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
-                        .clip(BadgeShape6)
-                        .background(Color(0xBB0B0E14))
+                        .liquidGlass(shape = MiniGlassBadgeShape, tone = GlassTone.PILL, borderWidth = 0.75.dp)
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(badge, color = LuminaColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -273,8 +282,7 @@ fun PosterCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(BadgeShape6)
-                        .background(Color(0xBB0B0E14))
+                        .liquidGlass(shape = MiniGlassBadgeShape, tone = GlassTone.PILL, borderWidth = 0.75.dp)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -312,26 +320,27 @@ fun LuminaButton(
     compact: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        primary && focused -> LuminaColors.Accent
-        primary -> Color(0xFF0EA5E9)
-        focused -> Color(0xFF263552)
-        else -> Color(0x661B2335)
-    }
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = tween(durationMillis = 150),
+        label = "btnScale"
+    )
     val fg = if (primary) LuminaColors.AccentOn else LuminaColors.TextPrimary
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
-            .tvFocusHighlight(
+            .graphicsLayer {
+                scaleX = animScale
+                scaleY = animScale
+            }
+            .liquidGlass(
+                shape = ButtonShape12,
+                tone = if (primary) GlassTone.PRIMARY else GlassTone.SUBTLE,
                 focused = focused,
-                shape = CardShape10,
-                scale = 1.06f,
-                borderWidth = 2.5.dp,
-                borderColor = if (primary) Color.White else LuminaColors.Accent
+                borderWidth = if (focused) 2.dp else 1.dp
             )
-            .background(bg)
             .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (compact) 13.dp else 20.dp, vertical = if (compact) 8.dp else 10.dp)

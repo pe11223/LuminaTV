@@ -1,7 +1,7 @@
 package com.lumina.tv.ui.screens.settings
 
+import android.os.Build
 import android.os.StatFs
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +39,11 @@ import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.data.store.PlayerPreferences
 import com.lumina.tv.data.store.ServerStore
 import com.lumina.tv.ui.components.LuminaButton
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.liquidGlass
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
+import com.lumina.tv.ui.theme.supportsRealtimeGlassBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,7 +109,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(LuminaColors.Bg)
+            .luminaAmbientBackdrop()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 52.dp, vertical = 28.dp)
     ) {
@@ -370,6 +373,46 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(14.dp))
 
+        SettingsGroup("外观与质感") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                    Text("液态玻璃动态模糊", color = LuminaColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (supportsRealtimeGlassBlur()) {
+                            if (prefs.liquidGlassBlurEnabled) "已开启：弹窗与详情背景自动使用硬件级 RenderEffect 模糊"
+                            else "轻量高光玻璃：关闭背景动态模糊，保留高光折射描边与通透渐变"
+                        } else {
+                            "当前为 Android ${Build.VERSION.RELEASE}，已自动启用零开销高光液态玻璃（流畅不掉帧）"
+                        },
+                        color = LuminaColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (supportsRealtimeGlassBlur()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LuminaButton(
+                            text = "硬件动态模糊",
+                            primary = prefs.liquidGlassBlurEnabled,
+                            compact = true,
+                            onClick = { scope.launch { store.updateLiquidGlassBlurEnabled(true) } }
+                        )
+                        LuminaButton(
+                            text = "轻量高光玻璃",
+                            primary = !prefs.liquidGlassBlurEnabled,
+                            compact = true,
+                            onClick = { scope.launch { store.updateLiquidGlassBlurEnabled(false) } }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
         SettingsGroup("存储与缓存") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -414,8 +457,7 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(LuminaColors.Surface)
+            .liquidGlass(shape = RoundedCornerShape(20.dp), tone = GlassTone.PANEL)
             .padding(22.dp)
     ) {
         Text(title, color = LuminaColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

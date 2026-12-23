@@ -29,7 +29,8 @@ data class PlayerPreferences(
     val defaultSubLang: String = "chi,zh,chs,sc,zho,cht,tc",
     val defaultAudioLang: String = "jpn,ja,chi,zh",
     val localCatalogSearchEnabled: Boolean = true,
-    val clientIdentity: String = "lumina"
+    val clientIdentity: String = "lumina",
+    val liquidGlassBlurEnabled: Boolean = true
 )
 
 fun bufferTargetBytesForDuration(durationSec: Int): Int = when {
@@ -71,6 +72,7 @@ class ServerStore(private val context: Context) {
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val LOCAL_CATALOG_SEARCH = booleanPreferencesKey("local_catalog_search")
         val CLIENT_IDENTITY = stringPreferencesKey("client_identity")
+        val LIQUID_GLASS_BLUR = booleanPreferencesKey("liquid_glass_blur_enabled")
     }
 
     private fun readSessionsWithFallback(prefs: Preferences): List<ServerSession> {
@@ -133,7 +135,8 @@ class ServerStore(private val context: Context) {
             defaultSubLang = prefs[Keys.DEFAULT_SUB_LANG] ?: "chi,zh,chs,sc,zho,cht,tc",
             defaultAudioLang = prefs[Keys.DEFAULT_AUDIO_LANG] ?: "jpn,ja,chi,zh",
             localCatalogSearchEnabled = prefs[Keys.LOCAL_CATALOG_SEARCH] ?: true,
-            clientIdentity = prefs[Keys.CLIENT_IDENTITY] ?: "lumina"
+            clientIdentity = prefs[Keys.CLIENT_IDENTITY] ?: "lumina",
+            liquidGlassBlurEnabled = prefs[Keys.LIQUID_GLASS_BLUR] ?: true
         )
     }
 
@@ -235,6 +238,10 @@ class ServerStore(private val context: Context) {
 
     suspend fun updateLocalCatalogSearchEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.LOCAL_CATALOG_SEARCH] = enabled }
+    }
+
+    suspend fun updateLiquidGlassBlurEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIQUID_GLASS_BLUR] = enabled }
     }
 
     suspend fun updateClientIdentity(identity: String) {

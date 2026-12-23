@@ -39,6 +39,7 @@ import com.lumina.tv.data.emby.ServerSession
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.PosterCard
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -142,7 +143,7 @@ fun LibraryGridScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(LuminaColors.Bg)
+            .luminaAmbientBackdrop()
             .padding(horizontal = 44.dp, vertical = 22.dp)
     ) {
         Row(

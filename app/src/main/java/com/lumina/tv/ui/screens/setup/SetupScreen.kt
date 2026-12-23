@@ -51,7 +51,10 @@ import com.lumina.tv.lan.QrCodeUtil
 import com.lumina.tv.ui.components.LuminaButton
 import com.lumina.tv.ui.components.TvKeyboardMode
 import com.lumina.tv.ui.components.TvOnScreenKeyboard
+import com.lumina.tv.ui.theme.GlassTone
 import com.lumina.tv.ui.theme.LuminaColors
+import com.lumina.tv.ui.theme.liquidGlass
+import com.lumina.tv.ui.theme.luminaAmbientBackdrop
 import com.lumina.tv.ui.theme.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -197,11 +200,7 @@ fun SetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF070A10), Color(0xFF0D1524), Color(0xFF091B2C))
-                )
-            )
+            .luminaAmbientBackdrop(Color(0xFF060911))
             .padding(horizontal = 40.dp, vertical = 26.dp)
     ) {
         Row(
@@ -356,8 +355,7 @@ fun SetupScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xCC131926))
+                            .liquidGlass(shape = RoundedCornerShape(22.dp), tone = GlassTone.PANEL)
                             .padding(26.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -393,8 +391,7 @@ fun SetupScreen(
                         Spacer(Modifier.height(14.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0B0E14))
+                                .liquidGlass(shape = RoundedCornerShape(14.dp), tone = GlassTone.PILL)
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text(
@@ -480,22 +477,15 @@ private fun SetupInputFieldCard(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val borderColor = when {
-        focused -> LuminaColors.Accent
-        active -> Color(0xFF0EA5E9)
-        else -> Color(0x28FFFFFF)
-    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .tvFocusHighlight(
-                focused = focused,
-                shape = RoundedCornerShape(10.dp),
-                scale = 1.02f,
-                borderWidth = 2.dp,
-                borderColor = borderColor
+            .liquidGlass(
+                shape = RoundedCornerShape(12.dp),
+                tone = if (active || focused) GlassTone.PANEL else GlassTone.SUBTLE,
+                focused = focused || active,
+                borderWidth = if (focused) 2.dp else if (active) 1.5.dp else 1.dp
             )
-            .background(if (active || focused) Color(0xFF172338) else LuminaColors.Surface)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
@@ -528,8 +518,12 @@ private fun DiscoveredChip(
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
-            .tvFocusHighlight(focused, RoundedCornerShape(10.dp), scale = 1.03f, borderWidth = 2.dp)
-            .background(if (selected) Color(0xFF172D46) else LuminaColors.Surface)
+            .liquidGlass(
+                shape = RoundedCornerShape(12.dp),
+                tone = if (selected) GlassTone.PANEL else GlassTone.SUBTLE,
+                focused = focused || selected,
+                borderWidth = if (focused) 2.dp else 1.dp
+            )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
